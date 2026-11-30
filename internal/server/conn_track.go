@@ -62,27 +62,27 @@ func (t *connTracker) register(ctx context.Context, c *trackedConn) (context.Con
 	}
 }
 
-// revoke cancels every machine entry of service that decide no longer
-// admits; decide returns the denial reason, or "" to keep the entry. It
-// returns how many entries it ended.
+// revoke cancels every entry of service that decide no longer admits;
+// decide returns the denial reason, or "" to keep the entry. Entries are
+// copied out first so deciding never blocks registration. It returns how
+// many entries it ended.
 func (t *connTracker) revoke(service string, decide func(*trackedConn) string) int {
 	t.mu.Lock()
-	var ended []*trackedConn
-	var causes []string
+	var candidates []*trackedConn
 	for _, c := range t.entries {
-		if c.service != service || !c.machine {
-			continue
-		}
-		if reason := decide(c); reason != "" {
-			ended = append(ended, c)
-			causes = append(causes, reason)
+		if c.service == service {
+			candidates = append(candidates, c)
 		}
 	}
 	t.mu.Unlock()
-	for i, c := range ended {
-		c.cancel(serverCancel{causes[i]})
+	ended := 0
+	for _, c := range candidates {
+		if reason := decide(c); reason != "" {
+			c.cancel(serverCancel{reason})
+			ended++
+		}
 	}
-	return len(ended)
+	return ended
 }
 
 // active reports the tracked entries of service.

@@ -49,7 +49,7 @@ Normative: [CONTRACT-clock.md](CONTRACT-clock.md) (capture rule, 2030 test clock
 
 - Machine-caller authorization, blocks, route pools and their invariants: [../callerpolicy/CONTRACT.md](../callerpolicy/CONTRACT.md) (normative here).
 - `runtime.json` `capabilities` lists only enforcement this daemon has fully initialized: `callers` in this build.
-- Rules-mode services pass the caller gate on the app node and the gateway route alike (`caller_gate.go`); rule changes never restart a node or rebuild a route. Every admitted request (HTTP/1, HTTP/2, SSE, upgrade) is tracked until it ends (`conn_track.go`); a rule change or deadline ends the ones no longer admitted. `X-TSLink-*` caller headers go only to local upstreams.
+- Rules-mode services pass the caller gate on the app node and the gateway route alike (`caller_gate.go`); rule edits never restart a node or rebuild a route; entering or leaving rules mode does both. Every admitted request (HTTP/1, HTTP/2, SSE, upgrade) is tracked until it ends (`conn_track.go`); a rule change or deadline reclassifies and ends the ones no longer admitted. `X-TSLink-*` caller headers go only to local upstreams.
 
 ## SSE / MCP events stream
 

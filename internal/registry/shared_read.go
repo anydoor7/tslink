@@ -46,6 +46,9 @@ func sharedStat(path string) (*sharedSnapshot, os.FileInfo) {
 	if err != nil {
 		return nil, nil
 	}
+	// On Windows os.Stat records only the path and SameFile would load the
+	// file ID later by reopening the path; pin it to the file stat saw.
+	_ = os.SameFile(info, info)
 	sharedSnapshots.mu.Lock()
 	cached, ok := sharedSnapshots.entries[path]
 	sharedSnapshots.mu.Unlock()

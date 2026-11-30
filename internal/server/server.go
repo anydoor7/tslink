@@ -652,17 +652,17 @@ func (s *Server) Run(ctx context.Context) error {
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	defer cancelWatch()
 
+	if path, err := registryPathFn(); err == nil {
+		// The clock highwater is loaded before the first registry is applied,
+		// so no listener ever decides a deadline from a clock moved back.
+		s.callerRuntime().start(watchCtx, s.cfgDir, path)
+	}
+
 	watchDone, err := s.startRegistryWatcher(watchCtx)
 	if err != nil {
 		s.beginShutdown()
 		s.closeAllNodes()
 		return fmt.Errorf("registry watcher setup failed: %w", err)
-	}
-
-	if path, err := registryPathFn(); err == nil {
-		// The clock highwater is loaded before the first registry is applied,
-		// so no listener ever decides a deadline from a clock moved back.
-		s.callerRuntime().start(watchCtx, s.cfgDir, path)
 	}
 
 	writer := accesslog.NewLifecycle(s.cfgDir, s.accessOptions, serverNowFn)
@@ -1774,6 +1774,12 @@ func serviceChangedWithFallback(old, new registry.Service, fallbackControlURL st
 		return true
 	}
 	if !sameStringSet(old.AllowedUsers, new.AllowedUsers) {
+		return true
+	}
+	// Entering or leaving rules mode restarts the node so no request admitted
+	// under the other mode survives the switch. Rule changes within rules
+	// mode apply per request and restart nothing.
+	if old.CallerMode != new.CallerMode {
 		return true
 	}
 	return false

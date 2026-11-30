@@ -2,6 +2,7 @@ package registry
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/anydoor7/tslink/internal/callerpolicy"
@@ -27,6 +28,9 @@ func validateServiceCallers(svc Service) error {
 	}
 	if svc.Type == TypeTCP {
 		return CodedError{Code: CodeInvalidCallerRule, Message: "caller rules apply to HTTP proxy and file services; tcp services cannot enforce methods or paths"}
+	}
+	if svc.Funnel && !svc.GuestGate {
+		return CodedError{Code: CodeInvalidCallerRule, Message: fmt.Sprintf("%s is public through Funnel without a guest gate; its node has no tailnet access check, so caller rules cannot be enforced there", svc.Name)}
 	}
 	err := callerpolicy.ServicePolicy{
 		Callers:          svc.Callers,

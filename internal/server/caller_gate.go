@@ -72,8 +72,9 @@ type callerRuntime struct {
 	// expire writes the durable expired latch (registry.TryExpireCallerRules).
 	expire func(path string, now time.Time) (bool, error)
 
-	mu       sync.Mutex
-	timer    *time.Timer
+	mu          sync.Mutex
+	latchFailed time.Time
+	timer       *time.Timer
 	deadline time.Time
 	// load reads the registry the deadline timer decides against.
 	load func() (*registry.Registry, error)
@@ -148,6 +149,16 @@ type callerGateResult struct {
 // request and returns its limiter slot however the request ends.
 func (c *callerRuntime) gate(w http.ResponseWriter, r *http.Request, in callerGateInput) (callerGateResult, bool) {
 	app := in.svc.Name
+	svc := in.svc
+	att := newAttestation(in.who, in.now)
+	id := &callerIdentity{att: att, kind: accesslog.CallerKindPerson, requestID: rand.Text()}
+	tracked := &trackedConn{service: app, att: att, req: callerRequest(r)}
+	if callerpolicy.IsMachine(servicePolicy(svc), att.caller()) {
+		id.kind, tracked.machine = accesslog.CallerKindMachine, true
+	}
+	// Every answer from here on, refusals included, is recorded with this
+	// attestation and decision.
+	accessCaller(r, id)
 	if r.Method == http.MethodConnect || r.URL.IsAbs() || r.URL.Host != "" {
 		callerDenial(w, r, callerpolicy.ReasonNoGrant, 0)
 		return callerGateResult{}, false
@@ -156,17 +167,11 @@ func (c *callerRuntime) gate(w http.ResponseWriter, r *http.Request, in callerGa
 		callerDenial(w, r, callerpolicy.ReasonPathNoncanonical, 0)
 		return callerGateResult{}, false
 	}
-	att := newAttestation(in.who, in.now)
-	id := &callerIdentity{att: att, kind: accesslog.CallerKindPerson, requestID: rand.Text()}
-	tracked := &trackedConn{service: app, att: att, req: callerRequest(r)}
-	svc := in.svc
-	if callerpolicy.IsMachine(servicePolicy(svc), att.caller()) {
-		id.kind, tracked.machine = accesslog.CallerKindMachine, true
+	if tracked.machine {
 		effective := c.clock.observe(in.now)
 		verdict := callerpolicy.Evaluate(svc.Callers, att.caller(), tracked.req, effective)
 		if verdict.Latch {
-			if _, err := c.expire(in.path, effective); err != nil {
-				slog.Warn("caller rule expiry latch not written; refusing the request", "app", app, "error", err)
+			if !c.latch(in.path, app, effective) {
 				callerDenial(w, r, "registry_unavailable", 0)
 				return callerGateResult{}, false
 			}
@@ -191,24 +196,52 @@ func (c *callerRuntime) gate(w http.ResponseWriter, r *http.Request, in callerGa
 		id.rule = callerpolicy.RuleOrdinal(verdict.Rule)
 	}
 	ctx, done := c.conns.register(r.Context(), tracked)
-	accessCaller(r, id)
 	ctx = context.WithValue(ctx, callerIdentityKey{}, id)
 	return callerGateResult{r: r.WithContext(ctx), done: done, machine: tracked.machine}, true
+}
+
+// latchBackoff is how long a failed expiry latch write refuses further
+// latch attempts: a caller retrying against an unlatched expired rule is
+// refused without another registry read, lock attempt or log line.
+const latchBackoff = time.Second
+
+// latch writes the durable expired latch, reporting whether it is written.
+func (c *callerRuntime) latch(path, app string, effective time.Time) bool {
+	c.mu.Lock()
+	failed := c.latchFailed
+	c.mu.Unlock()
+	if !failed.IsZero() && time.Since(failed) < latchBackoff {
+		return false
+	}
+	if _, err := c.expire(path, effective); err != nil {
+		slog.Warn("caller rule expiry latch not written; refusing requests that need it", "app", app, "error", err)
+		c.mu.Lock()
+		c.latchFailed = time.Now()
+		c.mu.Unlock()
+		return false
+	}
+	return true
 }
 
 func servicePolicy(svc registry.Service) callerpolicy.ServicePolicy {
 	return callerpolicy.ServicePolicy{Callers: svc.Callers, Mode: svc.CallerMode, MachineNodes: svc.MachineNodes}
 }
 
-// revokeService ends the tracked machine requests of svc that its current
-// rules no longer admit at now. A service out of rules mode keeps them: only
-// an owner's acknowledged widening gets there.
+// revokeService ends the tracked requests of svc that its current policy no
+// longer admits at now. Each is classified again: a person whose node a rule
+// or machine_nodes has since named is now a machine and must pass a rule. A
+// service out of rules mode keeps them: only an owner's acknowledged widening
+// gets there, and entering rules mode restarts the node and its route.
 func (c *callerRuntime) revokeService(svc registry.Service, now time.Time) int {
 	if svc.CallerMode != callerpolicy.CallerModeRules {
 		return 0
 	}
 	effective := c.clock.observe(now)
+	policy := servicePolicy(svc)
 	return c.conns.revoke(svc.Name, func(t *trackedConn) string {
+		if !callerpolicy.IsMachine(policy, t.att.caller()) {
+			return ""
+		}
 		return callerpolicy.Evaluate(svc.Callers, t.att.caller(), t.req, effective).Reason
 	})
 }
@@ -229,8 +262,11 @@ func (c *callerRuntime) apply(reg *registry.Registry, now time.Time) {
 			next = d
 		}
 	}
-	c.arm(next, effective)
+	c.arm(next, now)
 }
+
+// minDeadlineWait floors the deadline timer.
+const minDeadlineWait = 10 * time.Millisecond
 
 // arm schedules the deadline check. Go timers do not count time a machine
 // spends asleep, so the periodic tick also checks the wall clock.
@@ -246,7 +282,11 @@ func (c *callerRuntime) arm(next *time.Time, now time.Time) {
 		return
 	}
 	c.deadline = *next
-	c.timer = time.AfterFunc(next.Sub(now), c.deadlinePassed)
+	// Timed by the wall clock, not the highwater: while the clock is behind
+	// the highwater, a deadline after it is still ahead in real time, and
+	// timing it from the highwater would refire immediately until the wall
+	// clock caught up.
+	c.timer = time.AfterFunc(max(next.Sub(now), minDeadlineWait), c.deadlinePassed)
 }
 
 // tick is the periodic wall-clock check: it persists the highwater and runs

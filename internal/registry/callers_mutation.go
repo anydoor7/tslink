@@ -182,6 +182,19 @@ func ForgetMachineNodeContext(ctx context.Context, path, app, node string, ackWi
 	})
 }
 
+// callerExpiryDue reports a rule whose deadline is at or before now and
+// whose latch is not written, without changing reg (a shared snapshot).
+func callerExpiryDue(reg *Registry, now time.Time) bool {
+	for _, svc := range reg.Services {
+		for _, rule := range svc.Callers {
+			if !rule.Expired && rule.ExpiredAt(now) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // latchCallerExpiry sets the durable expired latch of every rule whose
 // deadline is at or before now.
 func latchCallerExpiry(reg *Registry, now time.Time) bool {
@@ -203,14 +216,11 @@ func latchCallerExpiry(reg *Registry, now time.Time) bool {
 // lock is registry_unavailable, and the gate that needed the latch refuses
 // the request. No lock is taken when nothing needs latching.
 func TryExpireCallerRules(path string, now time.Time) (bool, error) {
-	observed, issues, err := PortalPreflight(path)
-	if err == nil && len(issues) > 0 {
-		err = issues[0]
-	}
+	shared, _, err := SharedPortalPreflight(path)
 	if err != nil {
 		return false, err
 	}
-	if !latchCallerExpiry(observed, now) {
+	if !callerExpiryDue(shared, now) {
 		return false, nil
 	}
 	changed := false

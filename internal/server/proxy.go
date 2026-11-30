@@ -96,7 +96,7 @@ func NewProxyHandlerWithOptions(target string, identity *IdentityResolver, optio
 				if !options.Gateway.Remote {
 					whois, _ = r.In.Context().Value(gatewayWhoKey{}).(*apitype.WhoIsResponse)
 				}
-			} else if !public || !gated {
+			} else if requestCallerIdentity(r.In.Context()) == nil && (!public || !gated) {
 				whois = identity.whoIs(r.In.Context(), r.In.RemoteAddr)
 			}
 			// The caller gate's attestation, when there is one, is the

@@ -411,9 +411,11 @@ func (s *Server) retryGatewayRoutes(ctx context.Context) {
 }
 
 // routeService is the part of a service its gateway route is built from.
-// Caller policy is decided per request by the gate, so a rule change never
-// rebuilds the route or cuts the WebSockets and streams it carries.
+// Caller rules are decided per request by the gate, so a rule change never
+// rebuilds the route or cuts the WebSockets and streams it carries. The mode
+// stays: entering or leaving rules mode rebuilds the route, ending every
+// request admitted under the other mode.
 func routeService(svc registry.Service) registry.Service {
-	svc.Callers, svc.CallerMode, svc.MachineNodes = nil, "", nil
+	svc.Callers, svc.MachineNodes = nil, nil
 	return svc
 }

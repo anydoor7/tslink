@@ -19,7 +19,7 @@ Single source of rules, evaluation, limiter, paths, names (`names.go`) and bound
 
 ## Expiry and clock
 
-- Expiry latches are durable; a request needing a latch that cannot be written is refused.
+- Expiry latches are durable; a request needing an unwritable latch is refused.
 - A deadline timer closes connections admitted only by an expiring rule or lease.
 - Wall-clock highwater side-file: after the clock moves back, deadlines at or before it have passed; it loads before the first registry applies.
 

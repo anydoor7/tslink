@@ -89,8 +89,9 @@ type Verdict struct {
 	Latch bool
 }
 
-// RuleOrdinal is the stable, 1-based ordinal of rule index i as reported in
-// X-TSLink-Caller-Rule, access events and `callers list`.
+// RuleOrdinal is the 1-based ordinal of rule index i as reported in
+// X-TSLink-Caller-Rule, access events and `callers list`. It is stable while
+// the rule list is unchanged; editing the list renumbers later rules.
 func RuleOrdinal(i int) string { return strconv.Itoa(i + 1) }
 
 // Rule match stages, in evaluation order; a rule that fails later got closer.
