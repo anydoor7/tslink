@@ -183,6 +183,10 @@ var table = []Code{
 	{"invalid_policy", ExitUsage, Command, "registry-wide caller policy (blocks, route pools, policy, or schema 4 fields under an older schema_version) is invalid"},
 	{"daemon_upgrade_required", ExitConflict, Command, "the running daemon does not advertise the capability that enforces the requested change; nothing was written"},
 	{"daemon_capability_unverified", ExitError, Command, "the running daemon or its runtime snapshot could not be verified; nothing was written"},
+	{"block_not_found", ExitNotFound, Command, "no such block id in the registry"},
+	{"invalid_block", ExitUsage, Command, "a new isolate or freeze block failed validation"},
+	{"block_pending_apply", ExitError, Command, "the block was saved but the running daemon has not finished applying the revision within the CLI wait"},
+	{"block_superseded", ExitError, Command, "the block was removed by a later change before confirmation finished"},
 	{"ack_widen_required", ExitUsage, Command, "a caller-policy change that widens access (legacy mode, forgetting a machine node) needs the owner's --ack-widen"},
 }
 

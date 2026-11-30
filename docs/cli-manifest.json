@@ -1220,6 +1220,32 @@
       }
     },
     {
+      "path": "tslink blocks",
+      "short": "List active kill-switch blocks",
+      "flags": [
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
+      "path": "tslink blocks list",
+      "short": "Show every block, its scope and state",
+      "flags": [
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
       "path": "tslink callers",
       "short": "Manage which machine callers may reach an app",
       "flags": [
@@ -1718,6 +1744,52 @@
           "description": "Canonical person login; absent for Funnel."
         }
       }
+    },
+    {
+      "path": "tslink freeze",
+      "short": "Stop every caller from reaching an app, pool or the whole gateway",
+      "flags": [
+        {
+          "name": "all",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Freeze every app (owner only)"
+        },
+        {
+          "name": "app",
+          "type": "stringArray",
+          "default": "[]",
+          "scope": "local",
+          "usage": "App in scope (repeatable)"
+        },
+        {
+          "name": "for",
+          "type": "string",
+          "scope": "local",
+          "usage": "Block lifetime from now, such as 1h"
+        },
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        },
+        {
+          "name": "pool",
+          "type": "stringArray",
+          "default": "[]",
+          "scope": "local",
+          "usage": "Route pool in scope (repeatable; owner only)"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "scope": "local",
+          "usage": "Human reason recorded in the registry and audit"
+        }
+      ]
     },
     {
       "path": "tslink guest",
@@ -2274,6 +2346,52 @@
           "description": "Auditable plan for the outward-facing invite mutation."
         }
       }
+    },
+    {
+      "path": "tslink isolate",
+      "short": "Block a machine caller from reaching one or more apps",
+      "flags": [
+        {
+          "name": "all",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Block the principal on every app (owner only)"
+        },
+        {
+          "name": "app",
+          "type": "stringArray",
+          "default": "[]",
+          "scope": "local",
+          "usage": "App in scope (repeatable)"
+        },
+        {
+          "name": "for",
+          "type": "string",
+          "scope": "local",
+          "usage": "Block lifetime from now, such as 1h"
+        },
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        },
+        {
+          "name": "pool",
+          "type": "stringArray",
+          "default": "[]",
+          "scope": "local",
+          "usage": "Route pool in scope (repeatable; owner only)"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "scope": "local",
+          "usage": "Human reason recorded in the registry and audit"
+        }
+      ]
     },
     {
       "path": "tslink limits",
@@ -4023,6 +4141,19 @@
       ]
     },
     {
+      "path": "tslink unblock",
+      "short": "Remove one block (owner only)",
+      "flags": [
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
       "path": "tslink uninstall",
       "short": "Remove TSLink from the current platform's user startup service",
       "flags": [
@@ -4290,6 +4421,18 @@
       "exit_code": 3,
       "description": "authentication or authorization required or rejected"
     },
+    "block_not_found": {
+      "exit_code": 5,
+      "description": "no such block id in the registry"
+    },
+    "block_pending_apply": {
+      "exit_code": 1,
+      "description": "the block was saved but the running daemon has not finished applying the revision within the CLI wait"
+    },
+    "block_superseded": {
+      "exit_code": 1,
+      "description": "the block was removed by a later change before confirmation finished"
+    },
     "caller_rules_legacy_tag_conflict": {
       "exit_code": 4,
       "description": "legacy allowed_users tag entries cannot coexist with caller rules mode"
@@ -4389,6 +4532,10 @@
     "internal_error": {
       "exit_code": 1,
       "description": "unexpected internal failure"
+    },
+    "invalid_block": {
+      "exit_code": 2,
+      "description": "a new isolate or freeze block failed validation"
     },
     "invalid_caller_rule": {
       "exit_code": 2,
