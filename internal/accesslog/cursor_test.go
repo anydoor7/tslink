@@ -2,6 +2,7 @@ package accesslog
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -185,5 +186,66 @@ func TestCursorRotatedGapAfterEviction(t *testing.T) {
 	r, err := Query(dir, Filter{AfterEventID: first})
 	if err != nil || !reflect.DeepEqual(r.GapReasons, []string{GapRotated}) || len(r.Events) != 1 || r.Events[0].EventID <= first {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// Drops counted while the writer could not start reach cursor readers once a
+// later start succeeds, without double counting in Lifecycle health.
+func TestCursorDroppedGapWhileWriterWasDown(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2030, 1, 2, 3, 0, 0, 0, time.UTC)
+	now := func() time.Time { return at }
+	holder, err := New(dir, Options{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder.Record(Event{Kind: "http", App: "photos"})
+	l := NewLifecycle(dir, Options{}, now) // lock held: start fails
+	for i := 0; i < 5; i++ {
+		l.Record(Event{Kind: "http", App: "photos"})
+	}
+	holder.Close()
+	<-holder.Done()
+	cursor := fileEventIDs(t, dir)[0]
+	l.Retry(at)
+	l.Record(Event{Kind: "http", App: "photos"})
+	if h := l.Health(); h.Drops != 5 {
+		t.Fatalf("lifecycle drops %d, want 5", h.Drops)
+	}
+	l.Close()
+	<-l.Done()
+	r, err := Query(dir, Filter{AfterEventID: cursor})
+	if err != nil || len(r.Events) != 1 || !reflect.DeepEqual(r.GapReasons, []string{GapDropped}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// Cursor pages span segments in ID order with a limit smaller than the
+// backlog, and stay fast for a large page.
+func TestCursorPagesAcrossSegments(t *testing.T) {
+	dir := t.TempDir()
+	var ids []string
+	var g eventIDs
+	at := time.Date(2030, 1, 2, 3, 0, 0, 0, time.UTC)
+	for seg := 0; seg < 4; seg++ {
+		var events []Event
+		for i := 0; i < 3000; i++ {
+			id, _ := g.next(at)
+			ids = append(ids, id)
+			events = append(events, ev(id, "photos"))
+		}
+		writeSegment(t, dir, fmt.Sprintf("2030-01-02-%06d.jsonl", seg), events...)
+	}
+	r, err := Query(dir, Filter{AfterEventID: ids[0], Limit: 2})
+	if err != nil || len(r.Events) != 2 || r.Events[0].EventID != ids[1] || r.Events[1].EventID != ids[2] || !r.Truncated || r.Summary.Count != len(ids)-1 {
+		t.Fatalf("%v %v", r.Events, err)
+	}
+	start := time.Now()
+	r, err = Query(dir, Filter{AfterEventID: ids[0], Limit: 10000})
+	if err != nil || len(r.Events) != 10000 || r.Events[9999].EventID != ids[10000] || r.NextAfterEventID != ids[10000] {
+		t.Fatalf("%d %v", len(r.Events), err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("large cursor page took %s", d)
 	}
 }

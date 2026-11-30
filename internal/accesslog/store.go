@@ -36,7 +36,9 @@ type Health struct {
 	LastWrite      *time.Time      `json:"last_write"`
 	Drops          uint64          `json:"drops"`
 	// LastDropAt is the most recent drop; a cursor read reports a "dropped"
-	// gap when it is not before the cursor's write time.
+	// gap when it is not before the cursor's write time. Drops while no
+	// writer runs are persisted by the next writer; drops after the final
+	// close are not persisted.
 	LastDropAt *time.Time `json:"last_drop_at,omitempty"`
 	Size       int64      `json:"size_bytes"`
 	Error      string     `json:"error,omitempty"`
@@ -146,6 +148,20 @@ func (s *Store) Health() Health {
 		h.LastDropAt = &at
 	}
 	return h
+}
+
+// carryDrops persists drops counted while no store was running, so cursor
+// readers of health.json see them. initialDrops rises with them because the
+// Lifecycle already counts them itself. Call before the store is shared.
+func (s *Store) carryDrops(n uint64, at *time.Time) {
+	if n == 0 {
+		return
+	}
+	s.drops.Add(n)
+	s.initialDrops += n
+	if at != nil && at.UnixNano() > s.lastDrop.Load() {
+		s.lastDrop.Store(at.UnixNano())
+	}
 }
 
 // drop counts one lost event. The clock is read only on this failure path.

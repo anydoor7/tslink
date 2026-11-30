@@ -198,13 +198,14 @@ func TestFollowReplacedSegmentAndUnreadEviction(t *testing.T) {
 	if got := eventIDsOf(f.step()); !reflect.DeepEqual(got, []string{"gap:rotated", id3}) {
 		t.Fatal(got)
 	}
-	// A fully read segment evicted: no gap.
+	// A fully read segment the writer had already rotated away from is
+	// evicted: no gap.
 	other := "2030-01-02-000001.jsonl"
 	writeSegment(t, dir, other, ev(id4, "photos"))
 	if got := eventIDsOf(f.step()); !reflect.DeepEqual(got, []string{id4}) {
 		t.Fatal(got)
 	}
-	if err := os.Remove(filepath.Join(dir, "access-log", other)); err != nil {
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.step(); len(got) != 0 {
@@ -352,4 +353,56 @@ func treeDigest(t *testing.T, dir string) map[string]string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// The newest segment of a day may grow after a pass; if it is evicted before
+// the next pass, what was appended is gone, so a rotated gap even though the
+// follower had read everything it saw.
+func TestFollowEvictedGrowingSegmentIsAGap(t *testing.T) {
+	dir := t.TempDir()
+	writeSegment(t, dir, "2030-01-02-000000.jsonl", ev(id1, "photos"))
+	f := startFollow(t, dir, FollowOptions{})
+	f.next()
+	writeSegment(t, dir, "2030-01-02-000000.jsonl", ev(id2, "photos"))
+	if err := os.Remove(filepath.Join(dir, "access-log", "2030-01-02-000000.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	writeSegment(t, dir, "2030-01-02-000001.jsonl", ev(id3, "photos"))
+	got := eventIDsOf(f.step())
+	if !reflect.DeepEqual(got, []string{id3, "gap:rotated"}) {
+		t.Fatal(got)
+	}
+}
+
+// A replacement at least as long as the read offset is caught by file
+// identity, not size.
+func TestFollowSameLengthReplacementIsAGap(t *testing.T) {
+	dir := t.TempDir()
+	name := "2030-01-02-000000.jsonl"
+	writeSegment(t, dir, name, ev(id1, "photos"))
+	f := startFollow(t, dir, FollowOptions{})
+	f.next()
+	path := filepath.Join(dir, "access-log", name)
+	if err := os.Rename(path, path+".old"); err != nil { // keep the inode alive so it is not reused
+		t.Fatal(err)
+	}
+	writeSegment(t, dir, name, ev(id2, "photos"), ev(id3, "photos"))
+	if got := eventIDsOf(f.step()); !reflect.DeepEqual(got, []string{"gap:rotated", id2, id3}) {
+		t.Fatal(got)
+	}
+}
+
+// The cursor bounds only the history present at start: after a cursor above
+// everything on disk, later appends are still emitted.
+func TestFollowCursorDoesNotFilterNewAppends(t *testing.T) {
+	dir := t.TempDir()
+	writeSegment(t, dir, "2030-01-02-000000.jsonl", ev(id1, "photos"))
+	f := startFollow(t, dir, FollowOptions{AfterEventID: id5})
+	if got := eventIDsOf(f.next()); !reflect.DeepEqual(got, []string{"gap:rotated"}) {
+		t.Fatal(got)
+	}
+	writeSegment(t, dir, "2030-01-02-000000.jsonl", ev(id2, "photos"))
+	if got := eventIDsOf(f.step()); !reflect.DeepEqual(got, []string{id2}) {
+		t.Fatal(got)
+	}
 }

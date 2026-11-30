@@ -48,6 +48,9 @@ type followed struct {
 	info   os.FileInfo
 	offset int64 // after the last complete record read
 	seen   int64 // last observed size
+	// lastOfDay: the newest segment of its day at the last pass, so the
+	// writer may have appended to it since.
+	lastOfDay bool
 }
 
 // Follow is a read-only, best-effort tail: it observes the log, it is not a
@@ -116,6 +119,10 @@ func Follow(ctx context.Context, configDir string, o FollowOptions, emit func(Fo
 			return err
 		}
 		present := map[string]bool{}
+		newestOfDay := map[string]string{}
+		for _, f := range files {
+			newestOfDay[f.name[:10]] = f.name // segments are sorted by name
+		}
 		for _, f := range files {
 			present[f.name] = true
 			t := tracked[f.name]
@@ -131,6 +138,7 @@ func Follow(ctx context.Context, configDir string, o FollowOptions, emit func(Fo
 				t.info, t.offset = f.info, 0
 			}
 			t.seen = f.size
+			t.lastOfDay = newestOfDay[f.name[:10]] == f.name
 			if f.size > t.offset {
 				t.offset, err = readSegment(dir, f.name, t.offset, f.size, consume)
 				if emitErr != nil {
@@ -143,7 +151,10 @@ func Follow(ctx context.Context, configDir string, o FollowOptions, emit func(Fo
 		}
 		for name, t := range tracked {
 			if !present[name] {
-				if t.offset < t.seen {
+				// Eviction is oldest first: losing a segment the writer could
+				// still append to means everything written since our last
+				// pass may be gone, including whole segments never seen.
+				if t.offset < t.seen || t.lastOfDay {
 					if err := gap(GapRotated); err != nil {
 						return err
 					}
@@ -157,6 +168,9 @@ func Follow(ctx context.Context, configDir string, o FollowOptions, emit func(Fo
 				return err
 			}
 		}
+		// The cursor bounds only the history present at start; every later
+		// append is new.
+		cursor = ""
 		if o.afterPass != nil {
 			o.afterPass()
 		}

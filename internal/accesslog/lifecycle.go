@@ -47,6 +47,8 @@ func (l *Lifecycle) Retry(at time.Time) {
 			l.health.MissingHistory = []HistoryWindow{{Start: at.UTC(), Reason: "access_log_init_failed"}}
 		}
 	} else {
+		// Drops while no writer ran reach health.json through the store.
+		store.carryDrops(l.health.Drops, l.health.LastDropAt)
 		l.store = store
 		l.health.Error = ""
 		if len(l.health.MissingHistory) > 0 {

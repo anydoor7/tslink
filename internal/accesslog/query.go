@@ -377,8 +377,15 @@ func Query(configDir string, f Filter) (Result, error) {
 	}
 	// Newest segments first; bounded insertion also supports injected clock
 	// rollback and multiple event producers whose timestamps arrive out of order.
-	for i := len(files) - 1; i >= 0; i-- {
-		if _, err := readSegment(dir, files[i].name, 0, files[i].size, consume); err != nil {
+	for i := range files {
+		// Newest first fills a time-ordered page cheaply; a cursor page is
+		// ordered by ID, which file order mostly follows, so oldest first
+		// keeps inserts at the end instead of shifting the whole page.
+		f := files[len(files)-1-i]
+		if cursor != "" {
+			f = files[i]
+		}
+		if _, err := readSegment(dir, f.name, 0, f.size, consume); err != nil {
 			return r, err
 		}
 	}
