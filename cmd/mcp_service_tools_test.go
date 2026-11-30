@@ -86,6 +86,19 @@ var mcpCoveredCommands = map[string]mcpCoveredCommand{
 	"tslink callers list":        {Tools: []string{"callers_list"}, Args: []string{"app"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink callers set":         {Tools: []string{"callers_set"}, Args: []string{"app"}, Flags: map[string]string{"migrate-legacy": "migrate_legacy", "rules-file": "rules"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink callers clear":       {Tools: []string{"callers_clear"}, Args: []string{"app"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink blocks list":         {Tools: []string{"blocks_list"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink isolate": {
+		Tools:         []string{"isolate"},
+		Args:          []string{"principal"},
+		Flags:         map[string]string{"app": "apps", "pool": "pools", "all": "all", "for": "for", "reason": "reason"},
+		ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion},
+	},
+	"tslink freeze": {
+		Tools:         []string{"freeze"},
+		Flags:         map[string]string{"app": "apps", "pool": "pools", "all": "all", "for": "for", "reason": "reason"},
+		ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion},
+	},
+	"tslink unblock": {Tools: []string{"unblock"}, Args: []string{"id"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink limits set":          {Tools: []string{"limits_set"}, Args: []string{"app"}, Flags: map[string]string{"max-request-body": "max_body", "ack-unlimited-request-body": "unlimited_ack", "request-header-timeout": "header_timeout", "request-read-timeout": "read_timeout", "idle-timeout": "idle_timeout"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink health set":          {Tools: []string{"health_set"}, Args: []string{"app"}, Flags: map[string]string{"disabled": "disabled", "path": "path", "status-min": "status_min", "status-max": "status_max", "body": "body_contains", "timeout": "timeout", "interval": "interval", "reset": "reset"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink share": {
@@ -290,6 +303,7 @@ var mcpUncoveredCommands = map[string]string{
 	"tslink requests":            "command group; all three owner actions are covered",
 	"tslink health":              "command group; its only leaf, health set, is covered",
 	"tslink limits":              "command group; its only leaf, limits set, is covered",
+	"tslink blocks":              "command group; list, isolate, freeze and unblock are covered",
 	"tslink callers":             "command group; list, set and clear are covered, add, mode and forget-node are excluded",
 	"tslink callers add":         "owner CLI convenience over callers_set; an agent sends the whole rule list",
 	"tslink callers mode":        "returning to legacy widens access; reduced roles must never widen, so the owner uses the CLI",

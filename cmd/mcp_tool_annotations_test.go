@@ -37,6 +37,10 @@ var mcpWantHints = map[string][4]bool{
 	"callers_list":        {true, false, true, false},
 	"callers_set":         {false, true, true, false},
 	"callers_clear":       {false, true, true, false},
+	"blocks_list":         {true, false, true, false},
+	"isolate":             {false, true, true, false},
+	"freeze":              {false, true, true, false},
+	"unblock":             {false, true, true, false},
 	"mcp_audit":           {true, false, true, false},
 	"guest_create":        {false, false, false, false}, "guest_list": {true, false, true, false}, "guest_show": {true, false, true, false}, "guest_revoke": {false, true, true, false},
 	"requests_list": {false, false, true, false}, "requests_approve": {false, true, true, false}, "requests_deny": {false, true, true, false},
@@ -229,8 +233,8 @@ func TestMCPReadOnlyToolsWriteNothing(t *testing.T) {
 			}
 		}
 	}
-	if readOnly != 22 {
-		t.Fatalf("%d tools are marked read-only, want the 22 that only read", readOnly)
+	if readOnly != 23 {
+		t.Fatalf("%d tools are marked read-only, want the 23 that only read", readOnly)
 	}
 
 	// Control: add is a write tool. With the daemon reported running it reads

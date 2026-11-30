@@ -147,7 +147,7 @@ func TestConfirmPolicyWritePending(t *testing.T) {
 	}
 	installConfirmFakes(t, regPath, &confirmFakes{
 		liveID:    "pid:1/start:1",
-		snapshots: []*tsRuntime.Snapshot{{DaemonInstanceID: "pid:1/start:1", PolicyAppliedRevision: 1}},
+		snapshots: []*tsRuntime.Snapshot{{DaemonInstanceID: "pid:1/start:1", PolicyAppliedRevision: result.Revision - 1}},
 	})
 	_, err = confirmPolicyWrite(result.Revision, result.Block.ID, true)
 	wantCode(t, err, codeBlockPendingApply, output.ExitError)

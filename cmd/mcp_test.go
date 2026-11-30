@@ -76,6 +76,18 @@ func fakeMCPActions() mcpActions {
 		callersClear: func(_ context.Context, app string) (any, error) {
 			return CallersWriteResult{CallersView: CallersView{App: app, CallerMode: "rules", Rules: []CallerRuleView{}, MachineNodes: []string{}}, Changed: true}, nil
 		},
+		blocksList: func(blocksListArguments) (any, error) {
+			return BlocksListResult{Blocks: []BlockView{}}, nil
+		},
+		isolate: func(context.Context, isolateArguments) (any, error) {
+			return BlockWriteResult{Changed: true}, nil
+		},
+		freeze: func(context.Context, freezeArguments) (any, error) {
+			return BlockWriteResult{Changed: true}, nil
+		},
+		unblock: func(context.Context, unblockArguments) (any, error) {
+			return BlockWriteResult{Changed: true}, nil
+		},
 		auditRead: func() ([]mcpaudit.Entry, error) { return []mcpaudit.Entry{}, nil },
 		peopleChange: func(_ context.Context, args peopleArguments, _ bool) (any, error) {
 			return PeopleResult{Person: PeopleView{Login: args.Who, Grants: []PeopleGrantView{}}, Invites: []PeopleInviteView{}, Complete: true, Message: "guide", InviteRequirement: peopleInviteRequirement}, nil
@@ -557,6 +569,7 @@ func TestMCPToolSchemasAreClosedAndModelFocused(t *testing.T) {
 		"template_list", "template_plan", "template_apply",
 		"access_log", "access_summary",
 		"apps_detect", "recipe_list", "recipe_plan", "recipe_apply",
+		"blocks_list", "isolate", "freeze", "unblock",
 		"callers_list", "callers_set", "callers_clear",
 		"health_set", "limits_set", "extend", "portal_route_add", "portal_route_remove", "portal_route_list", "guest_create", "guest_list", "guest_show", "guest_revoke",
 		"people_add", "people_update", "people_list", "people_remove",

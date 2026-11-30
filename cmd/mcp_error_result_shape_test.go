@@ -65,6 +65,10 @@ var mcpToolMinimalArguments = map[string]string{
 	"template_list":  `{}`,
 	"template_plan":  `{"name":"x"}`,
 	"template_apply": `{"name":"x"}`,
+	"blocks_list":    `{}`,
+	"isolate":        `{"principal":"tag:agent","apps":["web"],"reason":"test"}`,
+	"freeze":         `{"apps":["web"],"reason":"test"}`,
+	"unblock":        `{"id":"b_test"}`,
 }
 
 // mcpRefusal is what every action of refusingMCPActions returns: a stable
@@ -171,6 +175,10 @@ func refusingMCPActions() mcpActions {
 		templateApply: func(context.Context, string, bool) (any, error) {
 			return nil, mcpRefusal("template_apply")
 		},
+		blocksList: func(blocksListArguments) (any, error) { return nil, mcpRefusal("blocks_list") },
+		isolate:    func(context.Context, isolateArguments) (any, error) { return nil, mcpRefusal("isolate") },
+		freeze:     func(context.Context, freezeArguments) (any, error) { return nil, mcpRefusal("freeze") },
+		unblock:    func(context.Context, unblockArguments) (any, error) { return nil, mcpRefusal("unblock") },
 	}
 }
 

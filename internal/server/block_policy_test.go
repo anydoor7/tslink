@@ -48,6 +48,35 @@ func TestAdmitFreezeAndUpstreamDeny(t *testing.T) {
 	}
 }
 
+// TestAdmittedConnectionRevokedAfterPolicyInstall checks conn_track
+// registration under the read lock is not lost when the applier later
+// installs a freeze: the admission/applier hand-off must revoke it.
+func TestAdmittedConnectionRevokedAfterPolicyInstall(t *testing.T) {
+	rt := newCallerRuntime()
+	now := time.Date(2030, 3, 3, 0, 0, 0, 0, time.UTC)
+	ctx, done := rt.conns.register(context.Background(), &trackedConn{service: "app"})
+	defer done()
+	rt.policy = installedPolicy{blocks: []registry.Block{{
+		ID: "b3", Kind: registry.BlockKindFreeze, Scope: registry.BlockScope{Apps: []string{"app"}},
+		Reason: "pause", By: "o", Revision: 3, CreatedAt: now,
+	}}}
+	ch := rt.revokePolicy(now)
+	if len(ch) != 1 {
+		t.Fatal("expected one revoked connection")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("admitted connection not canceled within 2s after policy install")
+	}
+	done()
+	select {
+	case <-ch[0]:
+	default:
+		t.Fatal("revoke channel not closed after unregister")
+	}
+}
+
 func TestRevokePolicyEndsTrackedConnection(t *testing.T) {
 	rt := newCallerRuntime()
 	now := time.Date(2030, 3, 2, 0, 0, 0, 0, time.UTC)

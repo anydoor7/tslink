@@ -690,6 +690,11 @@ func TestManifestErrorExitTaxonomyMatchesRuntime(t *testing.T) {
 			_, err := registry.LeaveRulesModeContext(context.Background(), "unused-registry.json", "web", false, nil)
 			return err
 		}(),
+		// Kill switch (E3 blocks CLI).
+		"block_not_found":     registry.CodedError{Code: "block_not_found", Message: "no such block"},
+		"invalid_block":       registry.CodedError{Code: "invalid_block", Message: "invalid scope"},
+		"block_pending_apply": blockPendingApplyError(2),
+		"block_superseded":    blockSupersededError(),
 	}
 	manifest := errorCodeManifest()
 	if len(manifest) != len(tests) {
@@ -1069,9 +1074,11 @@ func TestCompactManifestStaysBelowAgentTokenBudget(t *testing.T) {
 	// registers six error codes and no command (6557 measured); 6600 keeps
 	// that and no more. tslink callers adds one group with six leaves, nine
 	// flags and one error code, and access explain four what-if flags (6922
-	// measured); 7000 keeps that and no more.
-	if len(data) >= 7000 {
-		t.Fatalf("compact manifest = %d bytes, want < 7000", len(data))
+	// measured); 7000 keeps that and no more. E3 kill switch adds four commands,
+	// three shared flags and four error codes (7126 measured); 7250 keeps that
+	// and no more.
+	if len(data) >= 7250 {
+		t.Fatalf("compact manifest = %d bytes, want < 7250", len(data))
 	}
 	compact := CompactManifest()
 	if compact.ErrorCodes[registry.CodeURLNotReady] != 5 {
