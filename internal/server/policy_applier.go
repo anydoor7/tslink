@@ -95,13 +95,8 @@ func (c *callerRuntime) snapshotConnIdentity(ctx context.Context, t *trackedConn
 	}
 }
 
-// identifyTimeout bounds the WhoIs the applier makes for an entry admitted
-// without one.
-const identifyTimeout = time.Second
-
 // revokePolicy ends every tracked connection the installed policy no longer
-// admits. An entry whose identity an isolate needs is identified with a
-// fresh WhoIs; one that cannot be identified is ended.
+// admits. It uses the attestation captured at admission, not a fresh WhoIs.
 func (c *callerRuntime) revokePolicy(now time.Time) []<-chan struct{} {
 	c.policyMu.RLock()
 	policy := c.policy

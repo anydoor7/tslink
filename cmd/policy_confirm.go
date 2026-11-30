@@ -48,7 +48,7 @@ func blockExistsInRegistry(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	reg, err := registry.Load(path)
+	reg, _, err := registry.LoadForRuntime(path)
 	if err != nil {
 		return false, err
 	}

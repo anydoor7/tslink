@@ -87,7 +87,7 @@ func blockVisibleToApps(b registry.Block, apps []string) bool {
 }
 
 func listBlocks(regPath string, args blocksListArguments) (BlocksListResult, error) {
-	reg, err := registry.Load(regPath)
+	reg, _, err := registry.LoadForRuntime(regPath)
 	if err != nil {
 		return BlocksListResult{}, err
 	}
