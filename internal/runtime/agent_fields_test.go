@@ -50,7 +50,9 @@ func TestRegistryFingerprintCoversPolicyInputs(t *testing.T) {
 		"blocks": func(r *registry.Registry) {
 			r.Blocks = []registry.Block{{ID: "b_01J0000000000000000000000A", Kind: registry.BlockKindFreeze, Scope: registry.BlockScope{All: true}}}
 		},
-		"policy": func(r *registry.Registry) { r.Policy = &registry.Policy{PolicyRevision: 1, UpstreamDenyPorts: []int{9}} },
+		"policy": func(r *registry.Registry) {
+			r.Policy = &registry.Policy{PolicyRevision: 1, UpstreamDenyPorts: []int{9}}
+		},
 		"pools": func(r *registry.Registry) {
 			r.Portal = &registry.PortalConfig{Gateway: &registry.GatewayConfig{Pools: []registry.RoutePool{{Name: "p", Generation: 1}}}}
 		},
