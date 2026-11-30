@@ -324,8 +324,9 @@ func (c *callerRuntime) deadlinePassed() {
 }
 
 // start loads the clock highwater before the first registry is applied and
-// runs the periodic tick until ctx ends.
-func (c *callerRuntime) start(ctx context.Context, dir, registryPath string) {
+// runs the periodic tick until ctx ends. The returned channel closes once
+// the tick has stopped and persisted the highwater a last time.
+func (c *callerRuntime) start(ctx context.Context, dir, registryPath string) <-chan struct{} {
 	c.clock.load(dir)
 	c.mu.Lock()
 	c.path = registryPath
@@ -334,7 +335,9 @@ func (c *callerRuntime) start(ctx context.Context, dir, registryPath string) {
 		return reg, err
 	}
 	c.mu.Unlock()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(clockHighwaterInterval)
 		defer ticker.Stop()
 		for {
@@ -348,4 +351,5 @@ func (c *callerRuntime) start(ctx context.Context, dir, registryPath string) {
 			}
 		}
 	}()
+	return done
 }

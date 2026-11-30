@@ -564,8 +564,10 @@ func TestCallerDeadlineTimerFiresWithoutARequest(t *testing.T) {
 	deadline := realNow.Add(300 * time.Millisecond)
 	f.setRules(callerpolicy.Rule{Principal: "tag:temp", Methods: []string{"GET"}, ExpiresAt: &deadline})
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	f.rt.start(ctx, filepath.Dir(f.path), f.path)
+	stopped := f.rt.start(ctx, filepath.Dir(f.path), f.path)
+	// Stop the tick, which persists into the test's temp dir, before the
+	// dir is removed.
+	defer func() { cancel(); <-stopped }()
 	f.rt.apply(f.load(), realNow)
 	base := serveFixture(t, f)
 	f.who.set("tagged-devices", "nTEMP", "temp", "tag:temp")
