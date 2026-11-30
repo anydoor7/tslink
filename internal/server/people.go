@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/anydoor7/tslink/internal/accesslog"
+	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/registry"
+	"tailscale.com/client/tailscale/apitype"
 )
 
 var peopleExpiryFn = registry.ExpirePeople
@@ -17,7 +19,11 @@ var peopleExpiryFn = registry.ExpirePeople
 // Every refusal is answered with the page the gateway gives for the same
 // refusal (writeAccessDenial), under the visitor code the gateway uses, while
 // the access log keeps this path's own reason (people, expired, acl).
-func peopleMiddleware(path string, initial registry.Service, provide func() (*LocalClient, error), now func() time.Time) func(http.Handler) http.Handler {
+//
+// A service in caller-rules mode first passes the caller gate with a fresh
+// WhoIs: a machine caller is decided by its rules alone, and a person goes on
+// to the people decision with the same attestation.
+func peopleMiddleware(callers *callerRuntime, path string, initial registry.Service, provide func() (*LocalClient, error), now func() time.Time) func(http.Handler) http.Handler {
 	expire := peopleExpiryFn
 	unavailable := func(err error, issues []registry.ServiceIssue) bool {
 		if err != nil {
@@ -32,7 +38,7 @@ func peopleMiddleware(path string, initial registry.Service, provide func() (*Lo
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			reg, issues, err := registry.Preflight(path)
+			reg, issues, err := registry.SharedPreflight(path)
 			if unavailable(err, issues) {
 				accessDeny(r, "people")
 				writeAccessDenial(w, r, accessDenial{Visitor: "registry_unavailable", App: initial.Name})
@@ -45,13 +51,68 @@ func peopleMiddleware(path string, initial registry.Service, provide func() (*Lo
 					break
 				}
 			}
+			// who is the request's one fresh WhoIs once a decision needs it.
+			var who *apitype.WhoIsResponse
+			identify := func() bool {
+				lc, err := provide()
+				if err == nil && lc != nil {
+					who, err = lc.WhoIs(r.Context(), r.RemoteAddr)
+				}
+				if err != nil && accessGoneBeforeDecision(r) {
+					return false
+				}
+				if err != nil || lc == nil || who == nil || who.UserProfile == nil {
+					accessDeny(r, "people")
+					writeAccessDenial(w, r, accessDenial{Visitor: "whois_failed", App: svc.Name})
+					return false
+				}
+				return true
+			}
+			if svc.CallerMode == callerpolicy.CallerModeRules {
+				if !identify() {
+					return
+				}
+				result, ok := callers.gate(w, r, callerGateInput{path: path, svc: svc, who: who, now: now(), reread: func() (registry.Service, bool) {
+					reg, issues, err := registry.SharedPreflight(path)
+					if unavailable(err, issues) {
+						return registry.Service{}, false
+					}
+					for _, current := range reg.Services {
+						if current.Name == svc.Name {
+							return current, true
+						}
+					}
+					return registry.Service{}, false
+				}})
+				if !ok {
+					return
+				}
+				defer result.done()
+				r = result.r
+				if result.machine {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
 			if len(reg.People) == 0 && !svc.PeopleScoped && reg.Portal == nil {
 				if len(svc.AllowedUsers) == 0 {
 					next.ServeHTTP(w, r)
 					return
 				}
-				lc, _ := provide()
-				ACLMiddleware(svc.AllowedUsers, lc)(next).ServeHTTP(w, r)
+				if who == nil {
+					lc, _ := provide()
+					ACLMiddleware(svc.AllowedUsers, lc)(next).ServeHTTP(w, r)
+					return
+				}
+				// Rules mode already attested this person; the legacy list
+				// decides with that identity instead of a second WhoIs.
+				accessAttest(r, who, matchedLegacy(who.UserProfile.LoginName, nil, svc.AllowedUsers))
+				if !isAllowed(who.UserProfile.LoginName, nil, svc.AllowedUsers) {
+					accessDeny(r, "acl")
+					writeAccessDenial(w, r, accessDenial{Visitor: "no_grant"})
+					return
+				}
+				next.ServeHTTP(w, r)
 				return
 			}
 			t := now()
@@ -71,26 +132,14 @@ func peopleMiddleware(path string, initial registry.Service, provide func() (*Lo
 				}
 				// Re-read after taking the mutation lock: another process could
 				// have removed or changed the person while we were waiting.
-				reg, issues, err = registry.Preflight(path)
+				reg, issues, err = registry.SharedPreflight(path)
 				if unavailable(err, issues) {
 					accessDeny(r, "people")
 					writeAccessDenial(w, r, accessDenial{Visitor: "registry_unavailable", App: svc.Name})
 					return
 				}
 			}
-			lc, err := provide()
-			if err != nil || lc == nil {
-				accessDeny(r, "people")
-				writeAccessDenial(w, r, accessDenial{Visitor: "whois_failed", App: svc.Name})
-				return
-			}
-			who, err := lc.WhoIs(r.Context(), r.RemoteAddr)
-			if err != nil && accessGoneBeforeDecision(r) {
-				return
-			}
-			if err != nil || who == nil || who.UserProfile == nil {
-				accessDeny(r, "people")
-				writeAccessDenial(w, r, accessDenial{Visitor: "whois_failed", App: svc.Name})
+			if who == nil && !identify() {
 				return
 			}
 			var tags []string

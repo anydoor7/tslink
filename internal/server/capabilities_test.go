@@ -15,16 +15,17 @@ import (
 	"github.com/anydoor7/tslink/internal/testenv"
 )
 
-// No capability is advertised until the change that completes its
-// enforcement adds it; every advertised name must be a defined one.
+// A capability is advertised only by the change that completes its
+// enforcement; every advertised name must be a defined one. This build
+// enforces caller rules and nothing else.
 func TestAdvertisedCapabilitiesOnlyNameDefinedCapabilities(t *testing.T) {
 	for _, name := range advertisedCapabilities() {
 		if !callerpolicy.KnownCapability(name) {
 			t.Fatalf("advertised capability %q is not defined by callerpolicy", name)
 		}
 	}
-	if got := advertisedCapabilities(); len(got) != 0 {
-		t.Fatalf("advertisedCapabilities() = %v; this build enforces none of them", got)
+	if got := advertisedCapabilities(); len(got) != 1 || got[0] != callerpolicy.CapabilityCallers {
+		t.Fatalf("advertisedCapabilities() = %v; this build enforces callers only", got)
 	}
 }
 
@@ -111,8 +112,9 @@ func TestSyncNodes_NewerRegistrySchemaClosesOnlyFunnel(t *testing.T) {
 	s.closeAllNodes()
 }
 
-// A build that reads schema 4 but enforces none of it refuses such a registry
-// at startup and on reload instead of serving it as legacy access.
+// A build that reads schema 4 refuses a registry needing enforcement it does
+// not have -- blocks, here -- at startup and on reload instead of serving it
+// as if the field were absent.
 func TestSyncNodes_UnenforcedPolicyFailsClosed(t *testing.T) {
 	testenv.SetHome(t, t.TempDir())
 	if err := config.EnsureDir(); err != nil {
@@ -125,18 +127,18 @@ func TestSyncNodes_UnenforcedPolicyFailsClosed(t *testing.T) {
 	}
 	publicListener := &fakeListener{}
 	s.nodes["public-app"] = &ServiceNode{service: registry.Service{Name: "public-app", Type: registry.TypeProxy, Funnel: true}, funnelListenerActive: true, listener: publicListener, cancel: func() {}}
-	rules := `{"schema_version":4,"services":[{"name":"docs","type":"proxy","target":"http://127.0.0.1:1","created_at":"2030-01-01T00:00:00Z","caller_mode":"rules","callers":[{"principal":"tag:agent","methods":["GET"]}]}]}`
+	rules := `{"schema_version":4,"services":[{"name":"docs","type":"proxy","target":"http://127.0.0.1:1","created_at":"2030-01-01T00:00:00Z"}],"policy":{"policy_revision":1},"blocks":[` + testBlockJSON + `]}`
 	if err := os.WriteFile(regPath, []byte(rules), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	oldSettle := registrySettleDelay
 	registrySettleDelay = time.Millisecond
 	t.Cleanup(func() { registrySettleDelay = oldSettle })
-	if err := s.syncNodes(context.Background()); err == nil || !strings.Contains(err.Error(), "callers") {
-		t.Fatalf("syncNodes() = %v, want refusal naming the callers capability", err)
+	if err := s.syncNodes(context.Background()); err == nil || !strings.Contains(err.Error(), "blocks") {
+		t.Fatalf("syncNodes() = %v, want refusal naming the blocks capability", err)
 	}
 	if s.nodeRunning("docs") {
-		t.Fatal("a service with unenforced caller rules was started")
+		t.Fatal("a service under an unenforced block was started")
 	}
 	if !publicListener.closed.Load() {
 		t.Fatal("the Funnel listener survived an unenforceable registry")
@@ -146,3 +148,5 @@ func TestSyncNodes_UnenforcedPolicyFailsClosed(t *testing.T) {
 	}
 	s.closeAllNodes()
 }
+
+const testBlockJSON = `{"id":"b_01J0000000000000000000000A","kind":"isolate","principal":"tag:agent-x","scope":{"apps":["docs"]},"reason":"runaway loop","by":"owner@example.com","revision":1,"created_at":"2030-01-01T00:00:00Z"}`

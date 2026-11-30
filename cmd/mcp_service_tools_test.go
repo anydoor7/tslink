@@ -83,6 +83,9 @@ var mcpCoveredCommands = map[string]mcpCoveredCommand{
 	"tslink portal disable":      {Tools: []string{"portal_disable"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink mcp":                 {Tools: []string{"people_grant", "people_revoke", "app_restart", "health"}, ExcludedFlags: map[string]string{"scope": "trusted transport launch option, not a tool argument", "apps": "trusted transport app restriction", "inventory": "trusted transport inventory opt-in", "max-duration": "trusted transport lifetime limit"}},
 	"tslink mcp-audit":           {Tools: []string{"mcp_audit"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink callers list":        {Tools: []string{"callers_list"}, Args: []string{"app"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink callers set":         {Tools: []string{"callers_set"}, Args: []string{"app"}, Flags: map[string]string{"migrate-legacy": "migrate_legacy", "rules-file": "rules"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink callers clear":       {Tools: []string{"callers_clear"}, Args: []string{"app"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink limits set":          {Tools: []string{"limits_set"}, Args: []string{"app"}, Flags: map[string]string{"max-request-body": "max_body", "ack-unlimited-request-body": "unlimited_ack", "request-header-timeout": "header_timeout", "request-read-timeout": "read_timeout", "idle-timeout": "idle_timeout"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink health set":          {Tools: []string{"health_set"}, Args: []string{"app"}, Flags: map[string]string{"disabled": "disabled", "path": "path", "status-min": "status_min", "status-max": "status_max", "body": "body_contains", "timeout": "timeout", "interval": "interval", "reset": "reset"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink share": {
@@ -110,7 +113,7 @@ var mcpCoveredCommands = map[string]mcpCoveredCommand{
 		Args:  []string{"name", "type"},
 		Flags: map[string]string{
 			"for": "for", "until": "until", "ack-never": "ack_never", "print-links": "print_links",
-			"requestable": "requestable",
+			"requestable":     "requestable",
 			"health-disabled": "health", "health-path": "health", "health-body": "health", "health-status-min": "health", "health-status-max": "health", "health-timeout": "health", "health-interval": "health",
 			"max-request-body":           "request_limits.max_body",
 			"ack-unlimited-request-body": "request_limits.unlimited_ack",
@@ -192,6 +195,7 @@ var mcpCoveredCommands = map[string]mcpCoveredCommand{
 	"tslink access explain": {
 		Tools:         []string{"access_explain"},
 		Args:          []string{"service"},
+		Flags:         map[string]string{"caller": "caller", "method": "method", "path": "path", "upgrade": "upgrade"},
 		ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion},
 	},
 	"tslink doctor": {
@@ -282,42 +286,46 @@ var mcpCoveredCommands = map[string]mcpCoveredCommand{
 // agent does *to a service*; daemon lifecycle, installation, credentials,
 // global configuration and log reading stay on the CLI.
 var mcpUncoveredCommands = map[string]string{
-	"tslink access path":        "Changes per-app path privacy settings; owner CLI only.",
-	"tslink requests":           "command group; all three owner actions are covered",
-	"tslink health":             "command group; its only leaf, health set, is covered",
-	"tslink limits":             "command group; its only leaf, limits set, is covered",
-	"tslink portal":             "command group; leaf actions have corresponding tools",
-	"tslink portal route":       "command group; its leaf commands are mapped above",
-	"tslink guest":              "command group; all guest leaves are covered",
-	"tslink people":             "command group; all four leaves are covered",
-	"tslink":                    "the root command carries only the global --json flag and runs no action of its own",
-	"tslink apps":               "command group; list, detect and share are covered",
-	"tslink access":             "command group; its only leaf, access explain, is covered",
-	"tslink invite":             "command group; every leaf is covered",
-	"tslink tags":               "command group; the covered leaves are tags list and tags set",
-	"tslink template":           "command group; the covered leaves are template list and template apply",
-	"tslink registry":           "command group; its only leaf, registry check, is excluded",
-	"tslink config":             "global configuration rather than a service; excluded from this tool surface by the owner",
-	"tslink startup":            "daemon start-order tuning for the host operator, not an app action; excluded like config",
-	"tslink startup list":       "daemon start-order tuning for the host operator, not an app action; excluded like config",
-	"tslink startup set":        "daemon start-order tuning for the host operator, not an app action; excluded like config",
-	"tslink config get":         "global configuration rather than a service; excluded from this tool surface by the owner",
-	"tslink config list":        "global configuration rather than a service; excluded from this tool surface by the owner",
-	"tslink config set":         "global configuration rather than a service; excluded from this tool surface by the owner",
-	"tslink login":              "credential entry; excluded from this tool surface by the owner",
-	"tslink logout":             "credential removal; excluded from this tool surface by the owner",
-	"tslink install":            "writes a real LaunchAgent/systemd unit into the operator's live user domain; excluded from this tool surface by the owner",
-	"tslink uninstall":          "removes a real LaunchAgent/systemd unit from the operator's live user domain; excluded from this tool surface by the owner",
-	"tslink serve":              "daemon lifecycle; excluded from this tool surface by the owner. The share tool starts the daemon as a side effect when one is needed",
-	"tslink stop":               "daemon lifecycle; excluded from this tool surface by the owner",
-	"tslink cleanup":            "reconciles and can delete real tailnet devices; excluded from this tool surface by the owner",
-	"tslink registry check":     "registry file forensics; excluded from this tool surface by the owner. The doctor tool reports registry health",
-	"tslink manifest":           "describes the CLI itself; the MCP client reads tools/list instead",
-	"tslink tags add":           "not requested for this surface; tags_list plus tags_set reach the same end state, and set is the operation that can change reachability",
-	"tslink tags set-default":   "changes the global default tag rather than one service",
-	"tslink tags pull":          "reads the remote Tailscale ACL policy",
-	"tslink tags delete-remote": "deletes a remote Tailscale ACL tag owner rule globally",
-	"tslink template show":      "template_plan returns the same per-service view and additionally says which services already exist",
+	"tslink access path":         "Changes per-app path privacy settings; owner CLI only.",
+	"tslink requests":            "command group; all three owner actions are covered",
+	"tslink health":              "command group; its only leaf, health set, is covered",
+	"tslink limits":              "command group; its only leaf, limits set, is covered",
+	"tslink callers":             "command group; list, set and clear are covered, add, mode and forget-node are excluded",
+	"tslink callers add":         "owner CLI convenience over callers_set; an agent sends the whole rule list",
+	"tslink callers mode":        "returning to legacy widens access; reduced roles must never widen, so the owner uses the CLI",
+	"tslink callers forget-node": "forgetting a machine node widens access; owner CLI only",
+	"tslink portal":              "command group; leaf actions have corresponding tools",
+	"tslink portal route":        "command group; its leaf commands are mapped above",
+	"tslink guest":               "command group; all guest leaves are covered",
+	"tslink people":              "command group; all four leaves are covered",
+	"tslink":                     "the root command carries only the global --json flag and runs no action of its own",
+	"tslink apps":                "command group; list, detect and share are covered",
+	"tslink access":              "command group; its only leaf, access explain, is covered",
+	"tslink invite":              "command group; every leaf is covered",
+	"tslink tags":                "command group; the covered leaves are tags list and tags set",
+	"tslink template":            "command group; the covered leaves are template list and template apply",
+	"tslink registry":            "command group; its only leaf, registry check, is excluded",
+	"tslink config":              "global configuration rather than a service; excluded from this tool surface by the owner",
+	"tslink startup":             "daemon start-order tuning for the host operator, not an app action; excluded like config",
+	"tslink startup list":        "daemon start-order tuning for the host operator, not an app action; excluded like config",
+	"tslink startup set":         "daemon start-order tuning for the host operator, not an app action; excluded like config",
+	"tslink config get":          "global configuration rather than a service; excluded from this tool surface by the owner",
+	"tslink config list":         "global configuration rather than a service; excluded from this tool surface by the owner",
+	"tslink config set":          "global configuration rather than a service; excluded from this tool surface by the owner",
+	"tslink login":               "credential entry; excluded from this tool surface by the owner",
+	"tslink logout":              "credential removal; excluded from this tool surface by the owner",
+	"tslink install":             "writes a real LaunchAgent/systemd unit into the operator's live user domain; excluded from this tool surface by the owner",
+	"tslink uninstall":           "removes a real LaunchAgent/systemd unit from the operator's live user domain; excluded from this tool surface by the owner",
+	"tslink serve":               "daemon lifecycle; excluded from this tool surface by the owner. The share tool starts the daemon as a side effect when one is needed",
+	"tslink stop":                "daemon lifecycle; excluded from this tool surface by the owner",
+	"tslink cleanup":             "reconciles and can delete real tailnet devices; excluded from this tool surface by the owner",
+	"tslink registry check":      "registry file forensics; excluded from this tool surface by the owner. The doctor tool reports registry health",
+	"tslink manifest":            "describes the CLI itself; the MCP client reads tools/list instead",
+	"tslink tags add":            "not requested for this surface; tags_list plus tags_set reach the same end state, and set is the operation that can change reachability",
+	"tslink tags set-default":    "changes the global default tag rather than one service",
+	"tslink tags pull":           "reads the remote Tailscale ACL policy",
+	"tslink tags delete-remote":  "deletes a remote Tailscale ACL tag owner rule globally",
+	"tslink template show":       "template_plan returns the same per-service view and additionally says which services already exist",
 }
 
 func mcpManifestFixture(t *testing.T) CLIManifest {
@@ -1107,7 +1115,7 @@ func TestMCPLocalToolsReadAndWriteTheGivenRegistry(t *testing.T) {
 		t.Fatal("tags_set accepted a tag without the tag: prefix")
 	}
 
-	explainValue, err := actions.accessExplain("web")
+	explainValue, err := actions.accessExplain(accessExplainArguments{Service: "web"})
 	if err != nil {
 		t.Fatalf("access_explain: %v", err)
 	}
@@ -1115,7 +1123,7 @@ func TestMCPLocalToolsReadAndWriteTheGivenRegistry(t *testing.T) {
 	if explain.Service != "web" || explain.TSLinkLocalEnforcement.Kind != "no_local_allow_list" {
 		t.Fatalf("access_explain = %+v", explain)
 	}
-	if _, err := actions.accessExplain("absent"); err == nil {
+	if _, err := actions.accessExplain(accessExplainArguments{Service: "absent"}); err == nil {
 		t.Fatal("access_explain on an absent service was accepted")
 	}
 

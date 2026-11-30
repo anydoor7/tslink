@@ -34,7 +34,7 @@ func TestPeopleHTTPEnforcementWithoutReload(t *testing.T) {
 		client = fakeWhoIsClient(t, &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: s}}, nil)
 	}
 	setLogin(login)
-	h := peopleMiddleware(path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmtBody := "upstream private photo"
 		w.Write([]byte(fmtBody))
 	}))
@@ -87,7 +87,7 @@ func TestPeopleHTTPEnforcementWithoutReload(t *testing.T) {
 	// Construct a new handler (restart), with a legacy unrestricted snapshot:
 	// the registry still overrides accepted shares and old empty allow lists.
 	svc.AllowedUsers = nil
-	h = peopleMiddleware(path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("upstream private photo")) }))
+	h = peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("upstream private photo")) }))
 	request(403, "revoked")
 }
 
@@ -123,7 +123,7 @@ func TestPeopleHTTPWhoIsFailuresAndClockCapture(t *testing.T) {
 			old := serverNowFn
 			t.Cleanup(func() { serverNowFn = old })
 			serverNowFn = func() time.Time { return now }
-			h := peopleMiddleware(path, svc, func() (*LocalClient, error) { return lc, tc.err }, serverNowFn)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("private")) }))
+			h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return lc, tc.err }, serverNowFn)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("private")) }))
 			serverNowFn = func() time.Time { return deadline.Add(time.Hour) }
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
@@ -135,7 +135,7 @@ func TestPeopleHTTPWhoIsFailuresAndClockCapture(t *testing.T) {
 	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := peopleMiddleware(path, svc, func() (*LocalClient, error) {
+	h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) {
 		t.Fatal("WhoIs must not be reached on corrupt registry")
 		return nil, nil
 	}, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
@@ -244,7 +244,7 @@ func TestPeopleMiddlewareFailsClosedDuringExpiryWrite(t *testing.T) {
 				}
 				return true, nil
 			}
-			h := peopleMiddleware(path, svc, func() (*LocalClient, error) { t.Fatal("WhoIs reached before registry refusal"); return nil, nil }, func() time.Time { return deadline })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+			h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { t.Fatal("WhoIs reached before registry refusal"); return nil, nil }, func() time.Time { return deadline })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 			// Capture the persistence boundary as well as the clock at construction.
 			peopleExpiryFn = old
 			w := httptest.NewRecorder()
@@ -331,7 +331,7 @@ func TestPeopleMiddlewareKeepsUnrelatedServiceIssuesIsolated(t *testing.T) {
 			t.Fatal(err)
 		}
 		client := fakeWhoIsClient(t, &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: "alice"}}, nil)
-		h := peopleMiddleware(path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("private")) }))
+		h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("private")) }))
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 		want := 200

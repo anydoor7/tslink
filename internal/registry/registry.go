@@ -1555,6 +1555,9 @@ func save(path string, reg *Registry) error {
 	if err := validateAgentFieldsForWrite(reg); err != nil {
 		return err
 	}
+	if err := stampPolicyRevision(path, reg); err != nil {
+		return err
+	}
 	if reg.Services == nil {
 		reg.Services = []Service{}
 	}
@@ -1800,6 +1803,10 @@ func AddWithOutcome(path string, svc Service, options AddOptions) (outcome AddOu
 				return CodedError{Code: "conflict", Message: fmt.Sprintf("%s has guest links (a guest gate), and add would replace the whole service; the gate is sticky", svc.Name), Next: []string{"change request limits in place: tslink limits set " + svc.Name + " --max-request-body <value>", "change the health check in place: tslink health set " + svc.Name, "to return to private mode, remove and re-add it (ends its guest links): tslink remove " + svc.Name}}
 			}
 			svc.PeopleScoped = svc.PeopleScoped || existing.PeopleScoped
+			// Caller policy changes only through the callers commands: a
+			// replacing add keeps it, so re-running add never leaves rules
+			// mode or forgets a machine node.
+			svc.Callers, svc.CallerMode, svc.MachineNodes = existing.Callers, existing.CallerMode, existing.MachineNodes
 			if err := ValidateService(svc); err != nil {
 				return err
 			}

@@ -9,7 +9,7 @@
     "linux",
     "windows"
   ],
-  "registry_schema_version": 3,
+  "registry_schema_version": 4,
   "toolchain": {
     "minimum_go_version": "1.27.3"
   },
@@ -24,7 +24,7 @@
     "warning": 64
   },
   "registry_schema": {
-    "version": 3,
+    "version": 4,
     "service_types": [
       "proxy",
       "file",
@@ -424,11 +424,36 @@
       "short": "Explain local access knowledge for one service",
       "flags": [
         {
+          "name": "caller",
+          "type": "string",
+          "scope": "local",
+          "usage": "What-if caller: tag:\u003cname\u003e or node:\u003cStableID\u003e"
+        },
+        {
           "name": "json",
           "type": "bool",
           "default": "false",
           "scope": "inherited",
           "usage": "Output as JSON"
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "scope": "local",
+          "usage": "What-if HTTP method (with --caller)"
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "scope": "local",
+          "usage": "What-if escaped request path (with --caller)"
+        },
+        {
+          "name": "upgrade",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "What-if connection upgrade (with --caller)"
         }
       ]
     },
@@ -1193,6 +1218,203 @@
           "description": "Effective Host policy of the created or preserved service."
         }
       }
+    },
+    {
+      "path": "tslink callers",
+      "short": "Manage which machine callers may reach an app",
+      "flags": [
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
+      "path": "tslink callers add",
+      "short": "Append one caller rule to an app",
+      "flags": [
+        {
+          "name": "all-methods",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Allow every method except CONNECT (acknowledges method *)"
+        },
+        {
+          "name": "burst",
+          "type": "int",
+          "default": "0",
+          "scope": "local",
+          "usage": "Rate limit burst (requires --rate)"
+        },
+        {
+          "name": "expires-at",
+          "type": "string",
+          "scope": "local",
+          "usage": "Absolute RFC3339 rule deadline"
+        },
+        {
+          "name": "for",
+          "type": "string",
+          "scope": "local",
+          "usage": "Rule lifetime from now, such as 4h"
+        },
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        },
+        {
+          "name": "max-concurrent",
+          "type": "int",
+          "default": "0",
+          "scope": "local",
+          "usage": "Per-node concurrent request limit"
+        },
+        {
+          "name": "method",
+          "type": "stringArray",
+          "default": "[]",
+          "scope": "local",
+          "usage": "Allowed HTTP method (repeatable)"
+        },
+        {
+          "name": "migrate-legacy",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Convert legacy allowed_users tag entries into explicit full-access rules"
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "scope": "local",
+          "usage": "Free-text note"
+        },
+        {
+          "name": "path",
+          "type": "stringArray",
+          "default": "[]",
+          "scope": "local",
+          "usage": "Allowed path prefix (repeatable; default every path)"
+        },
+        {
+          "name": "principal",
+          "type": "string",
+          "scope": "local",
+          "usage": "tag:\u003cname\u003e or node:\u003cStableID\u003e"
+        },
+        {
+          "name": "rate",
+          "type": "string",
+          "scope": "local",
+          "usage": "Per-node rate limit: \u003ccount\u003e/s, /m or /h"
+        },
+        {
+          "name": "upgrade",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Allow connection upgrades such as WebSocket"
+        }
+      ]
+    },
+    {
+      "path": "tslink callers clear",
+      "short": "Remove every caller rule; rules mode and machine nodes stay, so access only narrows",
+      "flags": [
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
+      "path": "tslink callers forget-node",
+      "short": "Return a machine node to the people path (widens; needs --ack-widen)",
+      "flags": [
+        {
+          "name": "ack-widen",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Acknowledge that the node regains its owner or admin role"
+        },
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
+      "path": "tslink callers list",
+      "short": "Show caller rules, their state and machine nodes",
+      "flags": [
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
+      "path": "tslink callers mode",
+      "short": "Return an app without rules to legacy access (widens; needs --ack-widen)",
+      "flags": [
+        {
+          "name": "ack-widen",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Acknowledge that machine nodes regain their owner or admin role"
+        },
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
+      "path": "tslink callers set",
+      "short": "Replace every caller rule of an app with a JSON array",
+      "flags": [
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        },
+        {
+          "name": "migrate-legacy",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Convert legacy allowed_users tag entries into explicit full-access rules"
+        },
+        {
+          "name": "rules-file",
+          "type": "string",
+          "scope": "local",
+          "usage": "JSON array of caller rules; - reads stdin"
+        }
+      ]
     },
     {
       "path": "tslink cleanup",
@@ -4047,6 +4269,10 @@
     "access_setup_incomplete": {
       "exit_code": 1,
       "description": "local access setup or required network sharing is incomplete; retry the same action"
+    },
+    "ack_widen_required": {
+      "exit_code": 2,
+      "description": "a caller-policy change that widens access (legacy mode, forgetting a machine node) needs the owner's --ack-widen"
     },
     "allow_unsupported_for_tcp": {
       "exit_code": 2,

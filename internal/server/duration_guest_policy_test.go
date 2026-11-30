@@ -56,7 +56,7 @@ func TestFirstGuestGrantEnforcedBeforeInviteHistoryOnHTTP(t *testing.T) {
 		{"restart_clock_rollback_stays_denied", now.Add(time.Hour), 403, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := peopleMiddleware(path, svc, func() (*LocalClient, error) { return lc, nil }, func() time.Time { return tc.at })(httputil.NewSingleHostReverseProxy(target))
+			h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return lc, nil }, func() time.Time { return tc.at })(httputil.NewSingleHostReverseProxy(target))
 			listener := httptest.NewServer(h)
 			defer listener.Close()
 			before := hits.Load()

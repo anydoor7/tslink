@@ -420,6 +420,9 @@ type LifecycleReconcileFunc func(context.Context, time.Time) (bool, error)
 
 // Server manages multiple tsnet nodes, one per registered service.
 type Server struct {
+	// callers is the caller-policy runtime; see callerRuntime().
+	callers                  *callerRuntime
+	callersOnce              sync.Once
 	accessWriter             accesslog.Writer
 	accessOptions            accesslog.Options
 	lastAccessHealth         accesslog.Health
@@ -526,6 +529,13 @@ func New(authKey, controlURL string) (*Server, error) {
 
 // AccessLogWriter returns the owning daemon's typed nonblocking writer. It is
 // nil before Run has initialized storage or when local storage is unavailable.
+// callerRuntime returns the daemon-wide caller-policy runtime, created on
+// first use so every entry path of every service shares one.
+func (s *Server) callerRuntime() *callerRuntime {
+	s.callersOnce.Do(func() { s.callers = newCallerRuntime() })
+	return s.callers
+}
+
 func (s *Server) AccessLogWriter() accesslog.Writer {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -647,6 +657,12 @@ func (s *Server) Run(ctx context.Context) error {
 		s.beginShutdown()
 		s.closeAllNodes()
 		return fmt.Errorf("registry watcher setup failed: %w", err)
+	}
+
+	if path, err := registryPathFn(); err == nil {
+		// The clock highwater is loaded before the first registry is applied,
+		// so no listener ever decides a deadline from a clock moved back.
+		s.callerRuntime().start(watchCtx, s.cfgDir, path)
 	}
 
 	writer := accesslog.NewLifecycle(s.cfgDir, s.accessOptions, serverNowFn)
@@ -947,6 +963,9 @@ func (s *Server) syncNodesAtGeneration(ctx context.Context, startup bool, genera
 		s.failClosedGlobalRegistryError(generation, err)
 		return outcome, err
 	}
+	// Caller rules apply per request without restarting a node; tracked
+	// requests the new rules no longer admit end here.
+	s.callerRuntime().apply(reg, serverNowFn())
 	registryFingerprint, err := runtimesnapshot.RegistryFingerprint(reg, registryIssues)
 	if err != nil {
 		return outcome, fmt.Errorf("runtime snapshot registry fingerprint: %w", err)
@@ -2519,7 +2538,7 @@ func (s *Server) startNodeLocked(ctx context.Context, svc registry.Service, prov
 		if err != nil {
 			return err
 		}
-		access = peopleMiddleware(peoplePath, svc, tsnetSrv.LocalClient, serverNowFn)
+		access = peopleMiddleware(s.callerRuntime(), peoplePath, svc, tsnetSrv.LocalClient, serverNowFn)
 		if svc.GuestGate {
 			guestPath = peoplePath
 		}

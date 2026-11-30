@@ -163,7 +163,7 @@ func Manifest() CLIManifest {
 		SchemaVersion:         2,
 		Platform:              PlatformInfo{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH},
 		SupportedPlatforms:    SupportedManifestPlatforms(),
-		RegistrySchemaVersion: registry.GatewayRegistrySchemaVersion,
+		RegistrySchemaVersion: registry.AgentRegistrySchemaVersion,
 		Toolchain: ToolchainInfo{
 			MinimumGoVersion: "1.27.1",
 		},
@@ -178,7 +178,7 @@ func Manifest() CLIManifest {
 			"critical":  output.ExitCritical,
 		},
 		RegistrySchema: RegistrySchemaInfo{
-			Version:        registry.GatewayRegistrySchemaVersion,
+			Version:        registry.AgentRegistrySchemaVersion,
 			ServiceTypes:   serviceTypeValues(),
 			RequiredFields: []string{"schema_version", "services[].name", "services[].type"},
 		},

@@ -22,6 +22,8 @@ This index records the people sharing lifecycle implementation and regression te
 - `health.go`: health formatting, configuration flags and durable alert journal reads.
 - `status.go`: runtime observations and durable event projection; see repository `AGENTS.md` for the other CLI commands.
 - `health_test.go`: CLI, MCP, event stream and doctor health projections.
+- `callers.go`: `tslink callers list|set|add|clear|mode|forget-node` and the callers_list/set/clear MCP tools; every write through the capability gate, audited.
+- `callers_test.go`: round trip, clear never widens, `--ack-widen` refusals, legacy tag migration, capability gate, MCP role scoping, access explain caller what-if.
 - `limits_set.go`: `tslink limits set` and the limits_set MCP tool: in-place request-limit change under the portal-owner authority, works on guest-gated apps.
 - `limits_set_test.go`: limits set keeps every other byte (gated app with health and preserve-host, remote portal-only app), unlimited acknowledgement, reset to defaults, TCP and unknown-app refusals.
 - `status_registry_read_test.go`: deterministic registry removal, reorder and replacement health regressions for command and read-only status.

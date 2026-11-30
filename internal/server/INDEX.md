@@ -123,6 +123,12 @@ This index covers the recipe integration tests. The repository AGENTS.md describ
 
 # Caller policy foundation
 
-- `capabilities.go`: the capabilities this daemon advertises in runtime.json (none yet) and its published instance ID.
+- `capabilities.go`: the capabilities this daemon advertises in runtime.json (`callers`) and its published instance ID.
+- `caller_gate.go`: per-request attestation, the caller gate shared by app nodes and gateway routes, deadline timer and tick.
+- `conn_track.go`: tracked admitted requests (HTTP/1, HTTP/2, SSE, upgrades), revocation, limiter slot release.
+- `clock_highwater.go`: wall-clock highwater side-file.
+- `caller_gate_test.go`, `caller_gateway_test.go`: negative matrix, headers, limits, expiry, revocation, upgrades on both entry paths.
+- `caller_backend_diff_test.go`: escape paths through the real proxy to Go, Express, Starlette, a decoding forwarder and the file server.
+- `caller_gate_bench_test.go`: worst-case rule benchmark and the `-caller-bench` 1k rps p99 budget.
 - `capabilities_test.go`: no undefined or premature capability; snapshot instance; a newer registry schema closes only Funnel.
 - [CONTRACT-clock.md](CONTRACT-clock.md): clock seam discipline, moved verbatim from CONTRACT.md.

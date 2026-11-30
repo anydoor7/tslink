@@ -382,7 +382,7 @@ func TestUnidentifiedRequestIsNeverServed(t *testing.T) {
 				if _, err := registry.Add(path, svc); err != nil {
 					t.Fatal(err)
 				}
-				h = peopleMiddleware(path, svc, func() (*LocalClient, error) { return who.client(), nil }, time.Now)(next)
+				h = peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return who.client(), nil }, time.Now)(next)
 			case "gateway":
 				h = (&gatewayGate{lc: who.client()}).handler(next)
 			}

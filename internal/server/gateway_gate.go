@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/anydoor7/tslink/internal/accesslog"
+	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/output"
 	"github.com/anydoor7/tslink/internal/registry"
 	"tailscale.com/client/tailscale/apitype"
@@ -31,6 +32,7 @@ type gatewayGate struct {
 	dashboard     string
 	writer        accesslog.Writer
 	expire        func(string, time.Time) (bool, error)
+	callers       *callerRuntime
 	dropped       atomic.Uint64
 	totalDropped  *atomic.Uint64
 	mu            sync.Mutex
@@ -58,7 +60,7 @@ func gatewayTags(who *apitype.WhoIsResponse) []string {
 }
 
 func (g *gatewayGate) registry() (*registry.Registry, error) {
-	reg, issues, err := registry.PortalPreflight(g.path)
+	reg, issues, err := registry.SharedPortalPreflight(g.path)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +97,16 @@ func (g *gatewayGate) admit(ctx context.Context, remote string) bool {
 	}
 	dashboard := g.svc.PortalRoute == nil
 	_, canRequest := requestVisitor(reg, who)
+	caller := newAttestation(who, g.now()).caller()
 	for _, svc := range reg.Services {
+		if !dashboard && svc.PortalRoute != nil && svc.CallerMode == callerpolicy.CallerModeRules && callerpolicy.IsMachine(servicePolicy(svc), caller) {
+			// A machine caller reaches the request gate when a rule names it;
+			// the gate decides expiry, method, path and limits per request.
+			if callerpolicy.Names(svc.Callers, caller) {
+				return true
+			}
+			continue
+		}
 		decision := AppAccessDecisionAt(reg, svc, who.UserProfile.LoginName, tags, g.now())
 		if dashboard {
 			if decision.DirectoryVisible || (canRequest && svc.Requestable) {
@@ -375,20 +386,47 @@ func (g *gatewayGate) handler(next http.Handler) http.Handler {
 			deny("route_changed", false)
 			return
 		}
-		decision := AppAccessDecisionAt(reg, *current, who.UserProfile.LoginName, gatewayTags(who), now)
-		allowed := decision.Allowed
-		visible = decision.DirectoryVisible
-		grant, _ := personDecision(reg, *current, who.UserProfile.LoginName, gatewayTags(who), now)
-		if _, authoritative := registry.PeopleAccessAt(reg, *current, who.UserProfile.LoginName, gatewayTags(who), now); !authoritative {
-			grant = matchedLegacy(who.UserProfile.LoginName, gatewayTags(who), current.AllowedUsers)
+		machine := false
+		if current.CallerMode == callerpolicy.CallerModeRules {
+			if g.callers == nil {
+				deny("registry_unavailable", false)
+				return
+			}
+			result, ok := g.callers.gate(w, r, callerGateInput{path: g.path, svc: *current, who: who, now: now, reread: func() (registry.Service, bool) {
+				reg, err := g.registry()
+				if err != nil {
+					return registry.Service{}, false
+				}
+				for _, svc := range reg.Services {
+					if svc.Name == g.svc.Name && svc.PortalRoute != nil && sameGatewayTarget(g.svc, svc) {
+						return svc, true
+					}
+				}
+				return registry.Service{}, false
+			}})
+			if !ok {
+				return
+			}
+			defer result.done()
+			r, machine = result.r, result.machine
 		}
-		accessAttest(r, who, grant)
-		reason := gatewayDecisionReason(reg, *current, who, now, allowed)
-		if !allowed {
-			// A requestable app is named only to a caller who may request it.
-			_, canRequest := requestVisitor(reg, who)
-			deny(reason, current.Requestable && canRequest)
-			return
+		reason := "granted"
+		if !machine {
+			decision := AppAccessDecisionAt(reg, *current, who.UserProfile.LoginName, gatewayTags(who), now)
+			allowed := decision.Allowed
+			visible = decision.DirectoryVisible
+			grant, _ := personDecision(reg, *current, who.UserProfile.LoginName, gatewayTags(who), now)
+			if _, authoritative := registry.PeopleAccessAt(reg, *current, who.UserProfile.LoginName, gatewayTags(who), now); !authoritative {
+				grant = matchedLegacy(who.UserProfile.LoginName, gatewayTags(who), current.AllowedUsers)
+			}
+			accessAttest(r, who, grant)
+			reason = gatewayDecisionReason(reg, *current, who, now, allowed)
+			if !allowed {
+				// A requestable app is named only to a caller who may request it.
+				_, canRequest := requestVisitor(reg, who)
+				deny(reason, current.Requestable && canRequest)
+				return
+			}
 		}
 		if r.Method == http.MethodConnect || r.URL.IsAbs() || r.URL.Host != "" || g.authority == "" {
 			deny("no_grant", false)

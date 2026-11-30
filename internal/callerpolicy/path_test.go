@@ -36,6 +36,10 @@ func TestCheckPathTable(t *testing.T) {
 		"/a/../b":       "dotdot segment",
 		"/..":           "trailing dotdot",
 		"/.":            "trailing dot",
+		"/a/..%20/b":    "dotdot with trailing space (Windows trims it)",
+		"/a/.. /b":      "dotdot with literal trailing space",
+		"/a/.../b":      "three dots (Windows trims to empty)",
+		"/a/. ./b":      "dots and spaces only",
 		"/a\\b":         "literal backslash",
 		"/a;b":          "semicolon",
 		"/a;jsessionid": "matrix param",
@@ -102,7 +106,7 @@ func TestPrefixMatchesSegmentBoundary(t *testing.T) {
 // path decodes to one cleaned path with no traversal, and a matching prefix
 // still contains the decoded path at a segment boundary.
 func FuzzCheckPath(f *testing.F) {
-	for _, seed := range []string{"/", "/api/x", "/a%2fb", "/%2e%2e/", "/a//b", "/caf%C3%A9", "/a/../b", "/a\\b", "/api%2F..%2Fadmin", "/api/..%3B/admin"} {
+	for _, seed := range []string{"/", "/api/x", "/a%2fb", "/%2e%2e/", "/a//b", "/caf%C3%A9", "/a/../b", "/a\\b", "/api%2F..%2Fadmin", "/api/..%3B/admin", "/api/..%20/admin", "/api/. ./x"} {
 		f.Add(seed, "/api/")
 	}
 	f.Fuzz(func(t *testing.T, p, prefix string) {
@@ -114,7 +118,7 @@ func FuzzCheckPath(f *testing.F) {
 			t.Fatalf("accepted %q does not decode: %v", p, err)
 		}
 		for _, seg := range strings.Split(decoded, "/")[1:] {
-			if seg == "." || seg == ".." {
+			if seg != "" && strings.Trim(seg, ". ") == "" {
 				t.Fatalf("accepted %q decodes to a dot segment: %q", p, decoded)
 			}
 		}

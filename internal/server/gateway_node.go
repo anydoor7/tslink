@@ -165,7 +165,7 @@ func (s *Server) syncGatewayRoutes(run *portalRun) {
 	failures := map[string]uint{}
 	for name, route := range run.routes {
 		svc, ok := wanted[name]
-		if ok && reflect.DeepEqual(route.svc, svc) {
+		if ok && reflect.DeepEqual(routeService(route.svc), routeService(svc)) {
 			retry := false
 			if route.state.State == "failed" {
 				s.gatewayRouteRetryPending.Store(true)
@@ -264,7 +264,7 @@ func (s *Server) startGatewayRoute(run *portalRun, r *gatewayRouteRun) {
 		return
 	}
 	authority := net.JoinHostPort(host, strconv.Itoa(svc.PortalRoute.Port))
-	gate := &gatewayGate{path: filepath.Join(s.cfgDir, "registry.json"), svc: svc, lc: run.lc, now: run.now, authority: authority, dashboard: "https://" + host, writer: s.accessWriter, expire: registry.TryExpirePeople, totalDropped: &run.dropped}
+	gate := &gatewayGate{path: filepath.Join(s.cfgDir, "registry.json"), svc: svc, lc: run.lc, now: run.now, authority: authority, dashboard: "https://" + host, writer: s.accessWriter, expire: registry.TryExpirePeople, callers: s.callerRuntime(), totalDropped: &run.dropped}
 	if remote != nil {
 		gate.upstreamCheck = remote.check
 	}
@@ -408,4 +408,12 @@ func (s *Server) retryGatewayRoutes(ctx context.Context) {
 		s.syncGatewayRoutes(run)
 	default:
 	}
+}
+
+// routeService is the part of a service its gateway route is built from.
+// Caller policy is decided per request by the gate, so a rule change never
+// rebuilds the route or cuts the WebSockets and streams it carries.
+func routeService(svc registry.Service) registry.Service {
+	svc.Callers, svc.CallerMode, svc.MachineNodes = nil, "", nil
+	return svc
 }

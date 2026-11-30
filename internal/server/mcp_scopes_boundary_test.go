@@ -139,7 +139,7 @@ func TestMCPRequestApprovalPreservesOtherAppAccess(t *testing.T) {
 			}
 			who := fakeWhoIsClient(t, &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: "alice"}}, nil)
 			var hits atomic.Int64
-			listener := httptest.NewTLSServer(peopleMiddleware(path, finance, func() (*LocalClient, error) { return who, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			listener := httptest.NewTLSServer(peopleMiddleware(newCallerRuntime(), path, finance, func() (*LocalClient, error) { return who, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
 				w.WriteHeader(204)
 			})))

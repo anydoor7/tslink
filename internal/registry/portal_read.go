@@ -23,25 +23,33 @@ func PortalPreflight(path string) (*Registry, []ServiceIssue, error) {
 }
 
 func portalPreflightOnce(path string) (*Registry, []ServiceIssue, error) {
-	f, err := openPortalRegistry(path)
+	data, err := readPortalRegistryOnce(path)
 	if err != nil {
 		return nil, nil, err
+	}
+	return decodeForRuntime(data)
+}
+
+func readPortalRegistryOnce(path string) ([]byte, error) {
+	f, err := openPortalRegistry(path)
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	const maxRegistryBytes = 4 << 20
 	if !info.Mode().IsRegular() || info.Size() > maxRegistryBytes {
-		return nil, nil, fmt.Errorf("portal registry must be a regular file of at most 4 MiB")
+		return nil, fmt.Errorf("portal registry must be a regular file of at most 4 MiB")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxRegistryBytes+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(data) > maxRegistryBytes {
-		return nil, nil, fmt.Errorf("portal registry exceeds 4 MiB")
+		return nil, fmt.Errorf("portal registry exceeds 4 MiB")
 	}
-	return decodeForRuntime(data)
+	return data, nil
 }

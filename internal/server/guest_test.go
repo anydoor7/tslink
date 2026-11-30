@@ -725,7 +725,7 @@ func guestMemoryListener(t *testing.T, f *guestFixture) *guestGate {
 	if e != nil {
 		t.Fatal(e)
 	}
-	private := RequestLimitsMiddleware(f.svc, nil, peopleMiddleware(f.path, f.svc, f.fake.LocalClient, clock)(app))
+	private := RequestLimitsMiddleware(f.svc, nil, peopleMiddleware(newCallerRuntime(), f.path, f.svc, f.fake.LocalClient, clock)(app))
 	gate := newGuestGate(f.path, f.svc, clock, f.store, private, RequestLimitsMiddleware(f.svc, nil, app)).(*guestGate)
 	t.Cleanup(func() { _ = gate.Close() })
 	handler := AccessEventMiddleware(f.svc, accesslog.Options{}, f.store, identity, clock, gate)

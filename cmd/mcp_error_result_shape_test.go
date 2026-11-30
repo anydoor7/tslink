@@ -32,6 +32,9 @@ var mcpToolMinimalArguments = map[string]string{
 	"health":              `{}`,
 	"health_set":          `{"app":"web","path":"/health"}`,
 	"limits_set":          `{"app":"web","max_body":"64MiB"}`,
+	"callers_list":        `{}`,
+	"callers_set":         `{"app":"web","rules":[{"principal":"tag:ci","methods":["GET"]}]}`,
+	"callers_clear":       `{"app":"web"}`,
 	"mcp_audit":           `{}`,
 	"guest_create":        `{"app":"web","for":"1h"}`, "guest_list": `{}`, "guest_show": `{"id":"guest-id"}`, "guest_revoke": `{"id":"guest-id"}`,
 	"requests_list": `{}`, "requests_approve": `{"id":"1","for":"8h"}`, "requests_deny": `{"id":"1"}`,
@@ -114,10 +117,13 @@ func refusingMCPActions() mcpActions {
 			}
 			return nil, mcpRefusal(name)
 		},
-		appRestart: func(context.Context, string) (any, error) { return nil, mcpRefusal("app_restart") },
-		healthSet:  func(context.Context, healthSetArguments) (any, error) { return nil, mcpRefusal("health_set") },
-		limitsSet:  func(context.Context, limitsSetArguments) (any, error) { return nil, mcpRefusal("limits_set") },
-		auditRead:  func() ([]mcpaudit.Entry, error) { return nil, mcpRefusal("mcp_audit") },
+		appRestart:   func(context.Context, string) (any, error) { return nil, mcpRefusal("app_restart") },
+		healthSet:    func(context.Context, healthSetArguments) (any, error) { return nil, mcpRefusal("health_set") },
+		limitsSet:    func(context.Context, limitsSetArguments) (any, error) { return nil, mcpRefusal("limits_set") },
+		callersList:  func(callersListArguments) (any, error) { return nil, mcpRefusal("callers_list") },
+		callersSet:   func(context.Context, callersSetArguments) (any, error) { return nil, mcpRefusal("callers_set") },
+		callersClear: func(context.Context, string) (any, error) { return nil, mcpRefusal("callers_clear") },
+		auditRead:    func() ([]mcpaudit.Entry, error) { return nil, mcpRefusal("mcp_audit") },
 		peopleChange: func(_ context.Context, _ peopleArguments, update bool) (any, error) {
 			name := "people_add"
 			if update {
@@ -139,7 +145,7 @@ func refusingMCPActions() mcpActions {
 		},
 		tagsList:      func() (any, error) { return nil, mcpRefusal("tags_list") },
 		tagsSet:       func(context.Context, string, string) (any, error) { return nil, mcpRefusal("tags_set") },
-		accessExplain: func(string) (any, error) { return nil, mcpRefusal("access_explain") },
+		accessExplain: func(accessExplainArguments) (any, error) { return nil, mcpRefusal("access_explain") },
 		doctor:        func(context.Context, bool) (any, error) { return nil, mcpRefusal("doctor") },
 		logs:          func(mcpLogsArguments) (any, error) { return nil, mcpRefusal("logs") },
 		inviteUser: func(context.Context, string, string, bool) (any, error) {

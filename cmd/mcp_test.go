@@ -67,6 +67,15 @@ func fakeMCPActions() mcpActions {
 		limitsSet: func(_ context.Context, args limitsSetArguments) (any, error) {
 			return LimitsSetResult{App: args.App, Changed: true, RequestLimits: &registry.EffectiveRequestLimits{MaxBodyBytes: 64 << 20, HeaderTimeout: "10s", ReadTimeout: "30s", IdleTimeout: "1m0s"}}, nil
 		},
+		callersList: func(callersListArguments) (any, error) {
+			return CallersListResult{Services: []CallersView{{App: "photos", CallerMode: "rules", Rules: []CallerRuleView{}, MachineNodes: []string{}}, {App: "finance", CallerMode: "legacy", Rules: []CallerRuleView{}, MachineNodes: []string{}}}}, nil
+		},
+		callersSet: func(_ context.Context, args callersSetArguments) (any, error) {
+			return CallersWriteResult{CallersView: CallersView{App: args.App, CallerMode: "rules", Rules: []CallerRuleView{}, MachineNodes: []string{}}, Changed: true}, nil
+		},
+		callersClear: func(_ context.Context, app string) (any, error) {
+			return CallersWriteResult{CallersView: CallersView{App: app, CallerMode: "rules", Rules: []CallerRuleView{}, MachineNodes: []string{}}, Changed: true}, nil
+		},
 		auditRead: func() ([]mcpaudit.Entry, error) { return []mcpaudit.Entry{}, nil },
 		peopleChange: func(_ context.Context, args peopleArguments, _ bool) (any, error) {
 			return PeopleResult{Person: PeopleView{Login: args.Who, Grants: []PeopleGrantView{}}, Invites: []PeopleInviteView{}, Complete: true, Message: "guide", InviteRequirement: peopleInviteRequirement}, nil
@@ -100,8 +109,8 @@ func fakeMCPActions() mcpActions {
 		tagsSet: func(ctx context.Context, service, tag string) (any, error) {
 			return TagsSetResult{Service: service, Tags: []string{tag}}, nil
 		},
-		accessExplain: func(service string) (any, error) {
-			return buildAccessExplainResult(registry.Service{Name: service, Type: registry.TypeProxy, Target: "http://localhost:3000"}), nil
+		accessExplain: func(args accessExplainArguments) (any, error) {
+			return buildAccessExplainResult(registry.Service{Name: args.Service, Type: registry.TypeProxy, Target: "http://localhost:3000"}), nil
 		},
 		doctor: func(context.Context, bool) (any, error) {
 			return DoctorResult{GuestLinks: []registry.GuestView{},
@@ -548,6 +557,7 @@ func TestMCPToolSchemasAreClosedAndModelFocused(t *testing.T) {
 		"template_list", "template_plan", "template_apply",
 		"access_log", "access_summary",
 		"apps_detect", "recipe_list", "recipe_plan", "recipe_apply",
+		"callers_list", "callers_set", "callers_clear",
 		"health_set", "limits_set", "extend", "portal_route_add", "portal_route_remove", "portal_route_list", "guest_create", "guest_list", "guest_show", "guest_revoke",
 		"people_add", "people_update", "people_list", "people_remove",
 		"portal_enable", "portal_disable",

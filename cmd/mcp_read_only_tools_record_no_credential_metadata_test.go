@@ -127,8 +127,8 @@ func TestMCPReadOnlyToolsDescribeAStoredCredentialWithoutRecordingIt(t *testing.
 			}
 		})
 	}
-	if readOnly != 21 {
-		t.Fatalf("%d tools are marked read-only, want the 21 that only read", readOnly)
+	if readOnly != 22 {
+		t.Fatalf("%d tools are marked read-only, want the 22 that only read", readOnly)
 	}
 	t.Run("event stream", func(t *testing.T) {
 		_, paths, roots := readOnlyCredentialFixture(t)

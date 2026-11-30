@@ -86,9 +86,9 @@ func mcpCallApps(a mcpActions, tool string, raw json.RawMessage) ([]string, erro
 	}
 	apps := []string{}
 	switch tool {
-	case "app_restart", "people_grant", "people_revoke", "guest_create", "portal_route_add", "portal_route_remove", "health_set", "limits_set":
+	case "app_restart", "people_grant", "people_revoke", "guest_create", "portal_route_add", "portal_route_remove", "health_set", "limits_set", "callers_set", "callers_clear":
 		apps = append(apps, args.App)
-	case "access_log", "access_summary":
+	case "access_log", "access_summary", "callers_list":
 		if args.App != "" {
 			apps = append(apps, args.App)
 		}
@@ -452,6 +452,18 @@ func mcpProject(tool string, data any, scope mcpscope.Scope) (any, error) {
 			}, 0)
 		}
 		return v, nil
+	case "callers_list":
+		var v CallersListResult
+		if err := reprojectJSON(data, &v); err != nil {
+			return nil, err
+		}
+		out := CallersListResult{Services: []CallersView{}}
+		for _, svc := range v.Services {
+			if scope.AllowsApp(svc.App) {
+				out.Services = append(out.Services, svc)
+			}
+		}
+		return out, nil
 	case "access_explain":
 		var v AccessExplainResult
 		if err := reprojectJSON(data, &v); err != nil {

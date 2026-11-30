@@ -160,6 +160,8 @@ var mutatingToolClass = map[string]string{
 	"recipe_apply":        "public: funnel, public_ack and funnel_ttl inputs; adopting a tentative public share is a public settle; guard",
 	"health_set":          "public: definition change; authorizePortalServiceMutation and guard",
 	"limits_set":          "public: what an internet caller may send; authorizePortalServiceMutation and guard",
+	"callers_set":         "not public: caller rules decide tailnet machine callers only, Funnel visitors are excluded; authorizePortalServiceMutation in the write transaction",
+	"callers_clear":       "not public: removing caller rules only narrows tailnet machine access; authorizePortalServiceMutation in the write transaction",
 	"tags_set":            "public: definition change and node restart; guard",
 	"app_restart":         "public: restarts the public listener; guard",
 	"extend":              "public for the Funnel audience: public lifetime; guard. Person audience: tailnet grant, peopleMutationAuthorization",

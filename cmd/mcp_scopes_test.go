@@ -43,6 +43,7 @@ var scopeExpected = map[string]string{
 	"requests_list": "requests", "requests_approve": "requests", "requests_deny": "requests",
 	"access_log": "read", "access_summary": "read",
 	"app_restart": "operate-app", "health": "read", "mcp_audit": "owner", "health_set": "owner", "limits_set": "owner",
+	"callers_list": "read", "callers_set": "owner", "callers_clear": "operate-app",
 }
 
 func TestMCPScopeProjectionAndMalformedInputs(t *testing.T) {

@@ -7,10 +7,13 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/anydoor7/tslink/internal/accesslog"
+	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/inspect"
 	"github.com/anydoor7/tslink/internal/output"
 	"github.com/anydoor7/tslink/internal/registry"
@@ -38,6 +41,9 @@ type AccessExplainResult struct {
 	TSLinkLocalEnforcement AccessExplainLocalEnforcement      `json:"tslink_local_enforcement"`
 	ExternalPolicyUnknown  AccessExplainExternalPolicyUnknown `json:"external_policy_unknown"`
 	BackendAuthAssumption  AccessExplainBackendAuthAssumption `json:"backend_auth_assumption"`
+	// CallerDecision answers a what-if caller query (--caller, --method,
+	// --path); absent without one.
+	CallerDecision *AccessExplainCallerDecision `json:"caller_decision,omitempty"`
 }
 
 type AccessExplainKnown struct {
@@ -70,6 +76,103 @@ type AccessExplainLocalEnforcement struct {
 	PublicExposure AccessExplainPublicExposure `json:"public_exposure"`
 	Notes          []string                    `json:"notes"`
 	People         *AccessExplainPeople        `json:"people,omitempty"`
+	Callers        *AccessExplainCallers       `json:"callers,omitempty"`
+}
+
+// AccessExplainCallers summarizes a service's caller policy; present only
+// when the service has caller fields.
+type AccessExplainCallers struct {
+	Mode         string   `json:"mode"`
+	Rules        int      `json:"rules"`
+	MachineNodes int      `json:"machine_nodes"`
+	Notes        []string `json:"notes"`
+}
+
+// AccessExplainCallerDecision is the caller gate's verdict for one
+// hypothetical machine or person request, evaluated from the registry now.
+// Rule is the admitting rule's ordinal; Reason is empty when the gate admits
+// (a person then continues to the people decision).
+type AccessExplainCallerDecision struct {
+	Machine bool   `json:"machine"`
+	Rule    string `json:"rule"`
+	Reason  string `json:"reason"`
+	Summary string `json:"summary"`
+}
+
+// accessExplainArguments is the wire shape of access_explain and the parsed
+// form of `tslink access explain`. Caller, Method and Path ask a what-if
+// question; all three are required together.
+type accessExplainArguments struct {
+	Service string `json:"service"`
+	Caller  string `json:"caller,omitempty"`
+	Method  string `json:"method,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Upgrade bool   `json:"upgrade,omitempty"`
+}
+
+func (a accessExplainArguments) query() bool {
+	return a.Caller != "" || a.Method != "" || a.Path != "" || a.Upgrade
+}
+
+func (a accessExplainArguments) validate() error {
+	if !a.query() {
+		return nil
+	}
+	if a.Caller == "" || a.Method == "" || a.Path == "" {
+		return output.ErrUsage("a caller what-if needs --caller, --method and --path together")
+	}
+	if err := callerpolicy.ValidatePrincipal(a.Caller); err != nil {
+		return output.ErrUsage(err.Error())
+	}
+	return nil
+}
+
+var accessCallerNotes = []string{
+	"Machine callers (tagged nodes and machine_nodes) are decided only by caller rules; legacy allow entries and owner or admin roles do not apply to them.",
+	"One unexpired rule must match principal, method, upgrade and path prefix together; rules never combine.",
+	"Clearing or expiring rules never widens access; returning to legacy access needs the owner's --ack-widen.",
+	"Request paths are checked for one canonical form; an ambiguous escaped path is refused with 400 path_noncanonical.",
+	"Loopback is not an authentication boundary for X-TSLink-* headers; TSLink strips inbound ones on every path.",
+}
+
+func accessCallersFor(svc registry.Service) *AccessExplainCallers {
+	if len(svc.Callers) == 0 && svc.CallerMode == "" && len(svc.MachineNodes) == 0 {
+		return nil
+	}
+	mode := "legacy"
+	if svc.CallerMode == callerpolicy.CallerModeRules {
+		mode = callerpolicy.CallerModeRules
+	}
+	return &AccessExplainCallers{Mode: mode, Rules: len(svc.Callers), MachineNodes: len(svc.MachineNodes), Notes: slices.Clone(accessCallerNotes)}
+}
+
+// accessCallerDecision mirrors the daemon's caller gate order for a service
+// in rules mode: path form, classification, then one matching rule.
+func accessCallerDecision(svc registry.Service, args accessExplainArguments, now time.Time) *AccessExplainCallerDecision {
+	caller := callerpolicy.Caller{Tags: []string{args.Caller}}
+	if strings.HasPrefix(args.Caller, callerpolicy.NodePrefix) {
+		caller = callerpolicy.Caller{NodeID: strings.TrimPrefix(args.Caller, callerpolicy.NodePrefix)}
+	}
+	policy := callerpolicy.ServicePolicy{Callers: svc.Callers, Mode: svc.CallerMode, MachineNodes: svc.MachineNodes}
+	d := &AccessExplainCallerDecision{Machine: callerpolicy.IsMachine(policy, caller)}
+	switch {
+	case svc.CallerMode != callerpolicy.CallerModeRules:
+		d.Summary = "Caller rules do not apply: this service uses legacy access, so allow entries and Tailscale policy decide."
+	case args.Method == "CONNECT":
+		d.Reason, d.Summary = callerpolicy.ReasonNoGrant, "CONNECT is refused on every path."
+	case callerpolicy.CheckPath(args.Path) != nil:
+		d.Reason, d.Summary = callerpolicy.ReasonPathNoncanonical, "The path has no single canonical form; the gate answers 400 path_noncanonical."
+	case !d.Machine:
+		d.Summary = "Not a machine caller: the request continues to the people decision."
+	default:
+		v := callerpolicy.Evaluate(svc.Callers, caller, callerpolicy.Request{Method: args.Method, Path: args.Path, Upgrade: args.Upgrade}, now)
+		if v.Rule >= 0 {
+			d.Rule, d.Summary = callerpolicy.RuleOrdinal(v.Rule), "Admitted by caller rule "+callerpolicy.RuleOrdinal(v.Rule)+", subject to its rate and concurrency limits."
+		} else {
+			d.Reason, d.Summary = v.Reason, "Refused by the caller rules: "+v.Reason+"."
+		}
+	}
+	return d
 }
 
 type AccessExplainPeople struct {
@@ -108,6 +211,14 @@ type accessTarget struct {
 // `tslink access explain` and the MCP access_explain tool share it, so the
 // two surfaces cannot disagree about what TSLink claims to know.
 func accessExplainResultForPath(regPath, serviceName string) (AccessExplainResult, error) {
+	return accessExplainForArguments(regPath, accessExplainArguments{Service: serviceName})
+}
+
+func accessExplainForArguments(regPath string, args accessExplainArguments) (AccessExplainResult, error) {
+	if err := args.validate(); err != nil {
+		return AccessExplainResult{}, err
+	}
+	serviceName := args.Service
 	reg, err := registry.Load(regPath)
 	if err != nil {
 		return AccessExplainResult{}, err
@@ -117,6 +228,9 @@ func accessExplainResultForPath(regPath, serviceName string) (AccessExplainResul
 			continue
 		}
 		result := buildAccessExplainResult(svc, reg.People...)
+		if args.query() {
+			result.CallerDecision = accessCallerDecision(svc, args, callersNowFn())
+		}
 		logs, err := accesslog.Query(filepath.Dir(regPath), accesslog.Filter{App: svc.Name, Limit: 1})
 		result.ReasonsUnavailable = err != nil
 		if err == nil {
@@ -128,11 +242,15 @@ func accessExplainResultForPath(regPath, serviceName string) (AccessExplainResul
 }
 
 func runAccessExplain(serviceName string, out io.Writer, isJSON bool) error {
+	return runAccessExplainArguments(accessExplainArguments{Service: serviceName}, out, isJSON)
+}
+
+func runAccessExplainArguments(args accessExplainArguments, out io.Writer, isJSON bool) error {
 	regPath, err := registryPathFn()
 	if err != nil {
 		return err
 	}
-	result, err := accessExplainResultForPath(regPath, serviceName)
+	result, err := accessExplainForArguments(regPath, args)
 	if err != nil {
 		return err
 	}
@@ -188,6 +306,7 @@ func buildAccessExplainResult(svc registry.Service, people ...registry.Person) A
 		}
 		known.Allow = enforcement.AllowList
 	}
+	enforcement.Callers = accessCallersFor(svc)
 	externalUnknown := accessExternalPolicyUnknown(view)
 	backendAuth := accessBackendAuthAssumption()
 
@@ -531,6 +650,15 @@ func formatAccessExplain(result AccessExplainResult, out io.Writer) {
 	for _, note := range enforcement.Notes {
 		fmt.Fprintf(out, "  Note: %s\n", note)
 	}
+	if c := enforcement.Callers; c != nil {
+		fmt.Fprintf(out, "  Caller policy: mode %s, %d rule(s), %d machine node(s)\n", c.Mode, c.Rules, c.MachineNodes)
+		for _, note := range c.Notes {
+			fmt.Fprintf(out, "    Note: %s\n", note)
+		}
+	}
+	if d := result.CallerDecision; d != nil {
+		fmt.Fprintf(out, "  Caller decision: machine=%t rule=%s reason=%s - %s\n", d.Machine, emptyDash(d.Rule), emptyDash(d.Reason), d.Summary)
+	}
 
 	fmt.Fprintln(out, "\nExternal policy unknown:")
 	fmt.Fprintf(out, "  known: %t\n", result.ExternalPolicyUnknown.Known)
@@ -564,13 +692,24 @@ remains outside this command.
 The explanation is registry-local. It does not prove live Tailscale or
 Headscale policy, sharing, tag ownership, Funnel reachability, or backend
 application/database/SSH authentication.`,
-	Args: cobra.ExactArgs(1),
+	Example: "  tslink access explain web\n  tslink access explain web --caller tag:ci --method GET --path /api/items",
+	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runAccessExplain(args[0], cmd.OutOrStdout(), jsonOutput(cmd))
+		flags := cmd.Flags()
+		a := accessExplainArguments{Service: args[0]}
+		a.Caller, _ = flags.GetString("caller")
+		a.Method, _ = flags.GetString("method")
+		a.Path, _ = flags.GetString("path")
+		a.Upgrade, _ = flags.GetBool("upgrade")
+		return runAccessExplainArguments(a, cmd.OutOrStdout(), jsonOutput(cmd))
 	},
 }
 
 func init() {
+	accessExplainCmd.Flags().String("caller", "", "What-if caller: tag:<name> or node:<StableID>")
+	accessExplainCmd.Flags().String("method", "", "What-if HTTP method (with --caller)")
+	accessExplainCmd.Flags().String("path", "", "What-if escaped request path (with --caller)")
+	accessExplainCmd.Flags().Bool("upgrade", false, "What-if connection upgrade (with --caller)")
 	accessCmd.AddCommand(accessExplainCmd)
 	rootCmd.AddCommand(accessCmd)
 }

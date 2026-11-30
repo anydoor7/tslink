@@ -31,7 +31,7 @@ func TestReviewPeopleDistinctUnicodeLogins(t *testing.T) {
 				want  int
 			}{{tc.grant, 200}, {tc.ascii, 200}, {"stranger@example.com", 403}, {tc.lookalike, 403}} {
 				lc := fakeWhoIsClient(t, &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: caller.login}}, nil)
-				h := peopleMiddleware(path, svc, func() (*LocalClient, error) { return lc, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("private body")) }))
+				h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return lc, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("private body")) }))
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 				t.Logf("grant=%q caller=%q status=%d expected=%d", tc.grant, caller.login, w.Code, caller.want)

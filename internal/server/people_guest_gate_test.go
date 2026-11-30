@@ -22,7 +22,7 @@ func TestGuestGatePrivateListenerKeepsUnrelatedPersonAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := fakeWhoIsClient(t, &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: "a@example.invalid"}}, nil)
-	handler := peopleMiddleware(path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("upstream")) }))
+	handler := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("upstream")) }))
 	probe := func(want int) {
 		t.Helper()
 		w := httptest.NewRecorder()

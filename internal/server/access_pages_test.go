@@ -197,7 +197,7 @@ func TestAccessDenialIsTheSameOnBothEntryPaths(t *testing.T) {
 			clock := func() time.Time { return now.Add(tc.later) }
 			gate := &gatewayGate{path: path, svc: svc, lc: lc, now: clock, authority: "home.tailnet.ts.net:8443", dashboard: dashboard, expire: registry.TryExpirePeople}
 			viaGateway := gate.handler(next)
-			viaNode := peopleMiddleware(path, svc, func() (*LocalClient, error) { return lc, nil }, clock)(next)
+			viaNode := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return lc, nil }, clock)(next)
 			for _, sh := range shapes {
 				t.Run(sh.name, func(t *testing.T) {
 					gw, node := serveGenerated(viaGateway, sh.method, sh.header), serveGenerated(viaNode, sh.method, sh.header)

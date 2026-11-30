@@ -76,6 +76,8 @@ type accessObservation struct {
 	reason     string
 	errorClass string
 	grant      *accesslog.Grant
+	// caller is the caller gate's decision on a caller-policy service.
+	caller *callerIdentity
 	// gone marks a client that left before any access decision was made.
 	gone bool
 }
@@ -193,6 +195,18 @@ func accessAttest(r *http.Request, who *apitype.WhoIsResponse, grant *accesslog.
 		a.mu.Unlock()
 	}
 }
+
+// accessCaller records the caller gate's attested identity and decision.
+func accessCaller(r *http.Request, id *callerIdentity) {
+	if a, ok := r.Context().Value(accessObservationKey{}).(*accessObservation); ok {
+		a.mu.Lock()
+		a.identity = attestedIdentity(id.att.who)
+		a.known = true
+		a.caller = id
+		a.mu.Unlock()
+	}
+}
+
 func attestedIdentity(who *apitype.WhoIsResponse) accesslog.Identity {
 	id := accesslog.Identity{Tags: []string{}}
 	if who == nil {
@@ -282,6 +296,9 @@ func AccessEventMiddleware(svc registry.Service, opts accesslog.Options, writer 
 			if rw.hijacked != nil {
 				e.BytesIn += rw.hijacked.in.Load() + rw.hijackBuffered
 				e.BytesOut += rw.hijacked.out.Load()
+			}
+			if c := observation.caller; c != nil {
+				e.CallerKind, e.Rule, e.RequestID = c.kind, c.rule, c.requestID
 			}
 			known := observation.known
 			observation.mu.Unlock()

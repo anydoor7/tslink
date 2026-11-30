@@ -170,7 +170,7 @@ func TestPortalExpiredFunnelUsesPrivateEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	private := httptest.NewServer(peopleMiddleware(f.path, registry.EffectiveServiceAt(svc, now), func() (*LocalClient, error) { return f.fake.localClient, nil }, func() time.Time { return now })(proxy))
+	private := httptest.NewServer(peopleMiddleware(newCallerRuntime(), f.path, registry.EffectiveServiceAt(svc, now), func() (*LocalClient, error) { return f.fake.localClient, nil }, func() time.Time { return now })(proxy))
 	defer private.Close()
 	for _, login := range []string{"alice", "owner"} {
 		f.who.Store(&apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: login}})

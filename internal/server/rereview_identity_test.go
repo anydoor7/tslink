@@ -24,7 +24,7 @@ func TestReReviewLegacyPunctuationOverRealHTTP(t *testing.T) {
 	}
 	who := &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{LoginName: "o'connor@example.com"}}
 	lc := fakeWhoIsClient(t, who, nil)
-	h := peopleMiddleware(path, svc, func() (*LocalClient, error) { return lc, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "PRIVATE-POSITIVE-CONTROL") }))
+	h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return lc, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "PRIVATE-POSITIVE-CONTROL") }))
 	httpServer := httptest.NewServer(h)
 	defer httpServer.Close()
 	request := func() int {

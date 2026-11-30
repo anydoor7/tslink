@@ -61,7 +61,7 @@ func TestPeopleWebSocketKeepsRootRoutingAndDeniesReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	front := httptest.NewServer(peopleMiddleware(path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(proxy))
+	front := httptest.NewServer(peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) })(proxy))
 	defer front.Close()
 	connect := func(want string) (net.Conn, *bufio.Reader) {
 		t.Helper()

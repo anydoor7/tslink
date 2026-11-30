@@ -90,5 +90,9 @@ This index records the people sharing lifecycle implementation and regression te
 
 - `callers.go`: schema 4 version, per-service caller fields, schema gate, write-boundary check, `RequiredCapabilities`.
 - `blocks.go`, `pools.go`, `policy.go`: kill-switch blocks, gateway route pools, registry policy and upstream deny list.
+- `callers_mutation.go`: callers set/edit/clear, leaving rules mode, forgetting machine nodes, expiry latch; `add` keeps caller policy.
+- `policy_revision.go`: the single `policy_revision` helper run by `save`, with the `policy-revision.json` highwater.
+- `shared_read.go`: read-only registry snapshots for per-request gates (content hash, stat fast path).
+- `callers_mutation_test.go`: revision sequence across fallback, migration, latches, shared snapshots.
 - `agent_schema_test.go`: v0.4 byte-identical round trips, schema 4 round trip and fallback, strict decoding, isolation and refusal tables.
 - [testdata/v04/](testdata/v04/): registries written by the v0.4 writer.

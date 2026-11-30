@@ -48,7 +48,7 @@ func TestAppNodeListenerAdmitsPortalOwnerAndAdminsWithoutAGrant(t *testing.T) {
 					who.Node = &tailcfg.Node{Tags: tags}
 				}
 				client = fakeWhoIsClient(t, who, nil)
-				h := peopleMiddleware(path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				h := peopleMiddleware(newCallerRuntime(), path, svc, func() (*LocalClient, error) { return client, nil }, func() time.Time { return now })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Write([]byte("upstream private photo"))
 				}))
 				w := httptest.NewRecorder()

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -684,6 +685,11 @@ func TestManifestErrorExitTaxonomyMatchesRuntime(t *testing.T) {
 		registry.CodeInvalidPolicy:                registry.CodedError{Code: registry.CodeInvalidPolicy, Message: "invalid block"},
 		codeDaemonUpgradeRequired:                 daemonUpgradeRequired([]string{"callers"}),
 		codeDaemonCapabilityUnverified:            daemonCapabilityUnverified("unidentified"),
+		// Caller rules CLI: widening refused without the owner's acknowledgement.
+		registry.CodeAckWidenRequired: func() error {
+			_, err := registry.LeaveRulesModeContext(context.Background(), "unused-registry.json", "web", false, nil)
+			return err
+		}(),
 	}
 	manifest := errorCodeManifest()
 	if len(manifest) != len(tests) {
@@ -1061,9 +1067,11 @@ func TestCompactManifestStaysBelowAgentTokenBudget(t *testing.T) {
 	// limits set adds one command group with one leaf and five flags (6344
 	// measured); 6400 keeps that and no more. The caller-policy foundation
 	// registers six error codes and no command (6557 measured); 6600 keeps
-	// that and no more.
-	if len(data) >= 6600 {
-		t.Fatalf("compact manifest = %d bytes, want < 6600", len(data))
+	// that and no more. tslink callers adds one group with six leaves, nine
+	// flags and one error code, and access explain four what-if flags (6922
+	// measured); 7000 keeps that and no more.
+	if len(data) >= 7000 {
+		t.Fatalf("compact manifest = %d bytes, want < 7000", len(data))
 	}
 	compact := CompactManifest()
 	if compact.ErrorCodes[registry.CodeURLNotReady] != 5 {
@@ -1187,5 +1195,15 @@ func TestCommandFlagsSkipsFlagsCobraCreates(t *testing.T) {
 	}
 	if !reflect.DeepEqual(names, []string{"dry-run"}) {
 		t.Fatalf("commandFlags = %v, want [dry-run]", names)
+	}
+}
+
+// The callers commands write schema 4, so the manifest names it: a reader
+// that knows only schema 3 learns from the manifest that it cannot read
+// what this build writes.
+func TestManifestRegistrySchemaIsFour(t *testing.T) {
+	m := Manifest()
+	if m.RegistrySchemaVersion != 4 || m.RegistrySchema.Version != 4 {
+		t.Fatalf("manifest registry schema = %d/%d, want 4", m.RegistrySchemaVersion, m.RegistrySchema.Version)
 	}
 }

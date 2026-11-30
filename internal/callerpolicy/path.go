@@ -21,8 +21,10 @@ func (e pathError) Unwrap() error { return ErrPathNoncanonical }
 // never decodes or rewrites it, so the form that matched a prefix is the form
 // the backend receives. Refused: anything not starting with "/", a literal
 // backslash or semicolon, an empty segment, a "." or ".." segment, an invalid
-// percent escape, an escaped slash, backslash, dot, percent, semicolon or NUL, and a
-// decoded path that is not UTF-8 or holds a control character.
+// percent escape, an escaped slash, backslash, dot, percent, semicolon or NUL, a
+// segment of only dots and spaces (Windows trims trailing dots and spaces, so
+// ".. " is ".."), and a decoded path that is not UTF-8 or holds a control
+// character.
 func CheckPath(escaped string) error {
 	if !strings.HasPrefix(escaped, "/") {
 		return pathError{"path must start with /"}
@@ -51,8 +53,11 @@ func CheckPath(escaped string) error {
 		decoded = append(decoded, b)
 		i += 2
 	}
-	for _, segment := range strings.Split(escaped[1:], "/") {
-		if segment == "." || segment == ".." {
+	for _, segment := range strings.Split(string(decoded[1:]), "/") {
+		// Windows drops trailing dots and spaces from a name, so ".. " or
+		// "..." is a parent segment to a Windows file API or a backend that
+		// decodes before passing the path on.
+		if segment != "" && strings.Trim(segment, ". ") == "" {
 			return pathError{"path contains a dot segment"}
 		}
 	}

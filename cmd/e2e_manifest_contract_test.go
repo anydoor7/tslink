@@ -128,6 +128,13 @@ var e2eExecutableSafeCommands = map[string]struct{}{
 	"tslink health set":          {}, // ExactArgs(1) stops before registry writes.
 	"tslink limits":              {}, // Group help only; no leaf body.
 	"tslink limits set":          {}, // ExactArgs(1) stops before registry writes.
+	"tslink callers":             {}, // Group help only; no leaf body.
+	"tslink callers list":        {}, // Local isolated registry read only.
+	"tslink callers set":         {}, // ExactArgs(1) stops before registry writes.
+	"tslink callers add":         {}, // ExactArgs(1) stops before registry writes.
+	"tslink callers clear":       {}, // ExactArgs(1) stops before registry writes.
+	"tslink callers mode":        {}, // ExactArgs(2) stops before registry writes.
+	"tslink callers forget-node": {}, // ExactArgs(2) stops before registry writes.
 	// (a) Command groups. RunE is runCommandGroup: it prints help and exits 0.
 	// No leaf command body runs.
 	"tslink":            {},

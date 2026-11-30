@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/daemon"
 	"github.com/anydoor7/tslink/internal/registry"
 )
@@ -14,8 +15,12 @@ import (
 // capabilities. A capability is added here only by the change that makes its
 // enforcement complete and initialized before the first snapshot write; until
 // then the CLI refuses to hand this daemon the matching registry field.
+//
+// callers: the caller gate on both entry paths, the limiter, connection
+// tracking with deadline revocation and the clock highwater are constructed
+// with the Server and loaded in Run before the first registry is applied.
 func advertisedCapabilities() []string {
-	return nil
+	return []string{callerpolicy.CapabilityCallers}
 }
 
 // currentDaemonInstanceID never blocks startup: without it the CLI cannot

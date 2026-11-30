@@ -183,6 +183,7 @@ var table = []Code{
 	{"invalid_policy", ExitUsage, Command, "registry-wide caller policy (blocks, route pools, policy, or schema 4 fields under an older schema_version) is invalid"},
 	{"daemon_upgrade_required", ExitConflict, Command, "the running daemon does not advertise the capability that enforces the requested change; nothing was written"},
 	{"daemon_capability_unverified", ExitError, Command, "the running daemon or its runtime snapshot could not be verified; nothing was written"},
+	{"ack_widen_required", ExitUsage, Command, "a caller-policy change that widens access (legacy mode, forgetting a machine node) needs the owner's --ack-widen"},
 }
 
 var byCode = func() map[string]Code {

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/anydoor7/tslink/internal/accesslog"
 	"github.com/anydoor7/tslink/internal/registry"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
@@ -86,13 +87,7 @@ func NewProxyHandlerWithOptions(target string, identity *IdentityResolver, optio
 				r.Out.Host = host
 				r.Out.Header.Set("X-Forwarded-Host", host)
 			}
-			// Strip both identity namespaces, including CGI-equivalent spellings.
-			for key := range r.In.Header {
-				normalized := strings.ToLower(strings.ReplaceAll(key, "_", "-"))
-				if strings.HasPrefix(normalized, "x-tailscale-") || strings.HasPrefix(normalized, "tailscale-") {
-					delete(r.Out.Header, key)
-				}
-			}
+			stripIdentityHeaders(r.In.Header, r.Out.Header)
 			// Inject caller identity
 			public, _ := r.In.Context().Value(accessFunnelKey{}).(bool)
 			var whois *apitype.WhoIsResponse
@@ -103,6 +98,12 @@ func NewProxyHandlerWithOptions(target string, identity *IdentityResolver, optio
 				}
 			} else if !public || !gated {
 				whois = identity.whoIs(r.In.Context(), r.In.RemoteAddr)
+			}
+			// The caller gate's attestation, when there is one, is the
+			// request's only identity: never a cached or second lookup.
+			if id := requestCallerIdentity(r.In.Context()); id != nil && (options.Gateway == nil || !options.Gateway.Remote) {
+				whois = id.att.who
+				setCallerHeaders(r.Out.Header, id)
 			}
 			if whois != nil && whois.UserProfile != nil {
 				r.Out.Header.Set("X-Tailscale-User-Login", whois.UserProfile.LoginName)
@@ -219,6 +220,39 @@ func NewProxyHandlerWithOptions(target string, identity *IdentityResolver, optio
 		}
 		proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), canonicalProxyHostKey{}, host)))
 	}), nil
+}
+
+// stripIdentityHeaders removes every inbound header in a namespace TSLink
+// asserts identity in -- x-tailscale-, tailscale- and x-tslink- -- however it
+// is spelled: any case, and with "_" for "-" as a CGI backend would read it.
+func stripIdentityHeaders(in, out http.Header) {
+	for key := range in {
+		normalized := strings.ToLower(strings.ReplaceAll(key, "_", "-"))
+		if strings.HasPrefix(normalized, "x-tailscale-") || strings.HasPrefix(normalized, "tailscale-") || strings.HasPrefix(normalized, "x-tslink-") {
+			delete(out, key)
+		}
+	}
+}
+
+// setCallerHeaders asserts the caller gate's decision to a local backend.
+// Every value comes from the request's attestation; loopback is not an
+// authentication boundary, so a backend relies on them only when no
+// untrusted local principal can reach it directly.
+func setCallerHeaders(h http.Header, id *callerIdentity) {
+	h.Set("X-TSLink-Caller-Kind", id.kind)
+	h.Set("X-TSLink-Request-ID", id.requestID)
+	if id.att.NodeName != "" {
+		h.Set("X-TSLink-Caller-Node", id.att.NodeName)
+	}
+	if id.att.NodeStableID != "" {
+		h.Set("X-TSLink-Caller-Node-ID", id.att.NodeStableID)
+	}
+	if id.kind == accesslog.CallerKindMachine {
+		if len(id.att.Tags) > 0 {
+			h.Set("X-TSLink-Caller-Tags", strings.Join(id.att.Tags, ","))
+		}
+		h.Set("X-TSLink-Caller-Rule", id.rule)
+	}
 }
 
 // backendFailurePage answers an authorized request whose backend failed. The

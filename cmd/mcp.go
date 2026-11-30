@@ -335,6 +335,7 @@ var (
 		"tslink_local_enforcement": nestedObjectSchema("Which TSLink HTTP enforcement applies, its failure mode, and whether public Funnel exposure is configured."),
 		"external_policy_unknown":  nestedObjectSchema("Layers this command does not evaluate: tailnet membership, ACL/grants, sharing, tag ownership, Funnel policy."),
 		"backend_auth_assumption":  nestedObjectSchema("Backend application, database and SSH authentication are outside TSLink and are not proven here."),
+		"caller_decision":          nestedObjectSchema("What-if caller gate verdict: machine, admitting rule ordinal, denial reason; present only with caller, method and path."),
 	}, "schema_version", "service", "summary", "tslink_known", "tslink_local_enforcement", "external_policy_unknown", "backend_auth_assumption")
 	mcpDoctorOutputSchema = objectSchema(map[string]any{
 		"guest_links":      map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
@@ -612,6 +613,10 @@ var mcpToolDefinitions = []mcpToolDefinition{
 		Description: "Explain what TSLink knows locally about one service's access: its exposure, whether an allow-list is enforced, and which layers this answer does not cover. Use this to answer \"who can reach this?\" honestly; it reads the local registry and proves nothing about live tailnet policy or backend authentication.",
 		InputSchema: objectSchema(map[string]any{
 			"service": map[string]any{"type": "string", "pattern": `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`, "maxLength": 63, "description": "Exact registered service name."},
+			"caller":  map[string]any{"type": "string", "description": "What-if caller tag:<name> or node:<StableID>; needs method and path."},
+			"method":  map[string]any{"type": "string", "description": "What-if HTTP method."},
+			"path":    map[string]any{"type": "string", "description": "What-if escaped request path."},
+			"upgrade": map[string]any{"type": "boolean", "description": "What-if connection upgrade."},
 		}, "service"),
 		OutputSchema: mcpAccessExplainOutputSchema,
 	},
@@ -727,6 +732,9 @@ type mcpActions struct {
 	appRestart        func(context.Context, string) (any, error)
 	healthSet         func(context.Context, healthSetArguments) (any, error)
 	limitsSet         func(context.Context, limitsSetArguments) (any, error)
+	callersList       func(callersListArguments) (any, error)
+	callersSet        func(context.Context, callersSetArguments) (any, error)
+	callersClear      func(context.Context, string) (any, error)
 	guest             func(context.Context, string, guestArguments) (any, error)
 	peopleChange      func(context.Context, peopleArguments, bool) (any, error)
 	peopleList        func() (any, error)
@@ -739,7 +747,7 @@ type mcpActions struct {
 	url               func(context.Context, string, time.Duration) (any, error)
 	tagsList          func() (any, error)
 	tagsSet           func(context.Context, string, string) (any, error)
-	accessExplain     func(string) (any, error)
+	accessExplain     func(accessExplainArguments) (any, error)
 	doctor            func(context.Context, bool) (any, error)
 	logs              func(mcpLogsArguments) (any, error)
 	inviteUser        func(context.Context, string, string, bool) (any, error)
@@ -971,6 +979,15 @@ func defaultMCPActions(paths sharePaths, errOut io.Writer) mcpActions {
 		limitsSet: func(ctx context.Context, args limitsSetArguments) (any, error) {
 			return setLimitsContext(ctx, paths.Registry, args)
 		},
+		callersList: func(args callersListArguments) (any, error) {
+			return listCallers(paths.Registry, args)
+		},
+		callersSet: func(ctx context.Context, args callersSetArguments) (any, error) {
+			return setCallersContext(ctx, paths.Registry, args)
+		},
+		callersClear: func(ctx context.Context, app string) (any, error) {
+			return clearCallersContext(ctx, paths.Registry, app)
+		},
 		appRestart: func(ctx context.Context, app string) (any, error) {
 			session, _ := mcpscope.FromContext(ctx)
 			generation, err := registry.RequestAppRestart(paths.Registry, session, app, nowFn, ctx)
@@ -1100,8 +1117,8 @@ func defaultMCPActions(paths sharePaths, errOut io.Writer) mcpActions {
 			}
 			return result, nil
 		},
-		accessExplain: func(service string) (any, error) {
-			return accessExplainResultForPath(paths.Registry, service)
+		accessExplain: func(args accessExplainArguments) (any, error) {
+			return accessExplainForArguments(paths.Registry, args)
 		},
 		doctor: func(ctx context.Context, probeExternal bool) (any, error) {
 			return buildDoctorResult(ctx, doctorOptions{
@@ -1850,6 +1867,26 @@ func executeMCPTool(ctx context.Context, actions mcpActions, name string, argume
 			return refusal, nil
 		}
 		data, err = actions.limitsSet(ctx, args)
+	case "callers_list":
+		var args callersListArguments
+		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args)); refusal != nil {
+			return refusal, nil
+		}
+		data, err = actions.callersList(args)
+	case "callers_set":
+		var args callersSetArguments
+		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args), mcpRequiredArgument{"app", args.App}); refusal != nil {
+			return refusal, nil
+		}
+		data, err = actions.callersSet(ctx, args)
+	case "callers_clear":
+		var args struct {
+			App string `json:"app"`
+		}
+		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args), mcpRequiredArgument{"app", args.App}); refusal != nil {
+			return refusal, nil
+		}
+		data, err = actions.callersClear(ctx, args.App)
 	case "mcp_audit":
 		var args struct{}
 		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args)); refusal != nil {
@@ -2023,14 +2060,12 @@ func executeMCPTool(ctx context.Context, actions mcpActions, name string, argume
 		}
 		data, err = actions.tagsSet(ctx, args.Service, args.Tag)
 	case "access_explain":
-		var args struct {
-			Service string `json:"service"`
-		}
+		var args accessExplainArguments
 		decodeErr := decodeMCPArguments(arguments, &args)
 		if refusal := mcpArgumentsRefusal("access_explain", decodeErr, mcpRequiredArgument{"service", args.Service}); refusal != nil {
 			return refusal, nil
 		}
-		data, err = actions.accessExplain(args.Service)
+		data, err = actions.accessExplain(args)
 	case "doctor":
 		var args struct {
 			ProbeExternal bool `json:"probe_external,omitempty"`
