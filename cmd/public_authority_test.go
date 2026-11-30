@@ -163,7 +163,7 @@ var mutatingToolClass = map[string]string{
 	"callers_set":         "not public: caller rules decide tailnet machine callers only, Funnel visitors are excluded; authorizePortalServiceMutation in the write transaction",
 	"callers_clear":       "not public: removing caller rules only narrows tailnet machine access; authorizePortalServiceMutation in the write transaction",
 	"isolate":             "not public: tailnet kill switch at admission; capability gate and app-operator scope; not a Funnel or portal-definition change",
-	"freeze":              "not public: tailnet kill switch at admission; capability gate and app-operator scope; not a Funnel or portal-definition change",
+	"freeze":              "not public: app-scope kill switch at admission (includes Funnel visitors); capability gate and app-operator scope; not a Funnel or portal-definition change",
 	"unblock":             "not public: owner-only recovery from blocks; not a public exposure or definition change",
 	"tags_set":            "public: definition change and node restart; guard",
 	"app_restart":         "public: restarts the public listener; guard",

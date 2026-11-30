@@ -169,6 +169,57 @@ func TestConfirmPolicyWriteClosePending(t *testing.T) {
 	wantCode(t, err, codeBlockPendingApply, output.ExitError)
 }
 
+func TestConfirmPolicyWritePartialSnapshotThenApplied(t *testing.T) {
+	regPath := blocksFixture(t)
+	result, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})
+	if err != nil || result.Block == nil {
+		t.Fatal(err)
+	}
+	installConfirmFakes(t, regPath, &confirmFakes{
+		liveID: "pid:1/start:1",
+		snapshots: []*tsRuntime.Snapshot{
+			{Partial: true, DaemonInstanceID: "pid:1/start:1", PolicyAppliedRevision: result.Revision - 1},
+			{DaemonInstanceID: "pid:1/start:1", PolicyAppliedRevision: result.Revision},
+		},
+	})
+	msg, err := confirmPolicyWrite(result.Revision, result.Block.ID, true)
+	if err != nil || msg == "" {
+		t.Fatalf("confirm = (%q, %v)", msg, err)
+	}
+}
+
+func TestConfirmPolicyWriteDaemonReplacementPending(t *testing.T) {
+	regPath := blocksFixture(t)
+	result, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})
+	if err != nil || result.Block == nil {
+		t.Fatal(err)
+	}
+	installConfirmFakes(t, regPath, &confirmFakes{
+		liveID: "pid:2/start:1",
+		snapshots: []*tsRuntime.Snapshot{
+			{DaemonInstanceID: "pid:1/start:0", PolicyAppliedRevision: result.Revision},
+		},
+	})
+	_, err = confirmPolicyWrite(result.Revision, result.Block.ID, true)
+	wantCode(t, err, codeBlockPendingApply, output.ExitError)
+}
+
+func TestConfirmPolicyWriteStaleInstanceIDError(t *testing.T) {
+	regPath := blocksFixture(t)
+	result, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})
+	if err != nil || result.Block == nil {
+		t.Fatal(err)
+	}
+	installConfirmFakes(t, regPath, &confirmFakes{
+		liveErr: errors.New("process 1 is not tslink"),
+		snapshots: []*tsRuntime.Snapshot{
+			{DaemonInstanceID: "pid:1/start:1", PolicyAppliedRevision: result.Revision},
+		},
+	})
+	_, err = confirmPolicyWrite(result.Revision, result.Block.ID, true)
+	wantCode(t, err, codeDaemonCapabilityUnverified, output.ExitError)
+}
+
 func TestConfirmPolicyWriteSuperseded(t *testing.T) {
 	regPath := blocksFixture(t)
 	result, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})

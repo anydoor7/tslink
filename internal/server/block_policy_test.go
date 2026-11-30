@@ -3,7 +3,11 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -124,6 +128,155 @@ func TestAdmitSnapshotsIdentityForRevoke(t *testing.T) {
 	defer done()
 	if calls != 1 {
 		t.Fatalf("identify calls = %d, want one snapshot at admission", calls)
+	}
+}
+
+// TestConcurrentAdmissionsAllRevokedOnFreeze is the admission/applier race
+// guard: every entry registered before a freeze installs must appear in
+// conn_track and be ended within 2s.
+func TestConcurrentAdmissionsAllRevokedOnFreeze(t *testing.T) {
+	rt := newCallerRuntime()
+	now := time.Date(2030, 3, 6, 0, 0, 0, 0, time.UTC)
+	const workers = 16
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	type admission struct {
+		ctx  context.Context
+		done func()
+	}
+	var admits []admission
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			ctx, done, d := rt.admit(context.Background(), &trackedConn{service: "app"})
+			if d.Reason != "" {
+				t.Errorf("admit = %+v", d)
+				return
+			}
+			mu.Lock()
+			admits = append(admits, admission{ctx: ctx, done: done})
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if len(admits) != workers {
+		t.Fatalf("admitted %d, want %d", len(admits), workers)
+	}
+	ctxs := make([]context.Context, len(admits))
+	dones := make([]func(), len(admits))
+	for i, a := range admits {
+		ctxs[i], dones[i] = a.ctx, a.done
+	}
+	rt.policy = installedPolicy{blocks: []registry.Block{{
+		ID: "b4", Kind: registry.BlockKindFreeze, Scope: registry.BlockScope{Apps: []string{"app"}},
+		Reason: "pause", By: "o", Revision: 5, CreatedAt: now,
+	}}}
+	ch := rt.revokePolicy(now)
+	if len(ch) != workers {
+		t.Fatalf("revoked %d, want %d tracked admissions", len(ch), workers)
+	}
+	deadline := time.After(2 * time.Second)
+	for i, ctx := range ctxs {
+		select {
+		case <-ctx.Done():
+		case <-deadline:
+			t.Fatalf("admission %d not canceled within 2s", i)
+		}
+	}
+	for _, done := range dones {
+		done()
+	}
+	waitAll := time.After(2 * time.Second)
+	for i, closedCh := range ch {
+		select {
+		case <-closedCh:
+		case <-waitAll:
+			t.Fatalf("revoke channel %d not closed after unregister", i)
+		}
+	}
+}
+
+// TestFreezeEndsInFlightHTTPStream exercises revokePolicy through a real HTTP
+// response wrapped by revocableWriter, not only context cancellation.
+func TestFreezeEndsInFlightHTTPStream(t *testing.T) {
+	rt := newCallerRuntime()
+	now := time.Date(2030, 3, 7, 0, 0, 0, 0, time.UTC)
+	serving := make(chan struct{})
+	ended := make(chan struct{})
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(serving)
+		w.WriteHeader(http.StatusOK)
+		for {
+			if _, err := w.Write([]byte("x")); err != nil {
+				close(ended)
+				return
+			}
+			select {
+			case <-r.Context().Done():
+				close(ended)
+				return
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	})
+	svc := registry.Service{Name: "app", Type: registry.TypeProxy, Target: "http://127.0.0.1:9"}
+	handler := rt.policyAdmission(svc, nil, backend)
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		resp, err := http.Get(srv.URL + "/stream")
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+	}()
+	select {
+	case <-serving:
+	case <-time.After(time.Second):
+		t.Fatal("request did not reach backend")
+	}
+	rt.policyMu.Lock()
+	rt.policy = installedPolicy{blocks: []registry.Block{{
+		ID: "b5", Kind: registry.BlockKindFreeze, Scope: registry.BlockScope{Apps: []string{"app"}},
+		Reason: "pause", By: "o", Revision: 6, CreatedAt: now,
+	}}}
+	rt.policyMu.Unlock()
+	ch := rt.revokePolicy(now)
+	select {
+	case <-ended:
+	case <-clientDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight HTTP stream not ended within 2s")
+	}
+	if len(ch) != 1 {
+		t.Fatalf("revoked %d tracked streams, want 1", len(ch))
+	}
+	select {
+	case <-clientDone:
+	case <-time.After(time.Second):
+		t.Fatal("client did not finish after revoke")
+	}
+}
+
+func TestRevocableWriterWriteFailsAfterCancel(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	rw := newRevocableWriter(ctx, httptest.NewRecorder())
+	cancel(serverCancel{reason: callerpolicy.ReasonFrozen})
+	deadline := time.After(2 * time.Second)
+	for {
+		if _, err := rw.Write([]byte("x")); err != nil {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("write still succeeds 2s after revoke")
+		default:
+			time.Sleep(time.Millisecond)
+		}
 	}
 }
 
