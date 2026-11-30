@@ -120,3 +120,9 @@ This index covers the recipe integration tests. The repository AGENTS.md describ
 - `conn_panic_test.go`: injected panics in each per-connection goroutine; the process survives, the connection is closed, slots and WaitGroups are released and the listener keeps serving.
 - `startup_priority_test.go`: a real reconciliation starts nodes by startup priority, keeps registry order without one, and still starts every service when the hint file is unreadable.
 - `handshake_nil_remote_test.go`: W0072 regressions: a connection that dies during its TLS handshake (peer reset, expired budget) through the real capped and header-budget chain, the gateway admission path and the TCP access record, over a connection whose `RemoteAddr` turns nil like gonet's.
+
+# Caller policy foundation
+
+- `capabilities.go`: the capabilities this daemon advertises in runtime.json (none yet) and its published instance ID.
+- `capabilities_test.go`: no undefined or premature capability; snapshot instance; a newer registry schema closes only Funnel.
+- [CONTRACT-clock.md](CONTRACT-clock.md): clock seam discipline, moved verbatim from CONTRACT.md.

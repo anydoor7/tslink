@@ -14,6 +14,8 @@ type GatewayConfig struct {
 	Enabled bool         `json:"enabled"`
 	Ports   GatewayPorts `json:"ports"`
 	Tag     string       `json:"tag,omitempty"`
+	// Pools are route pools (schema 4).
+	Pools []RoutePool `json:"pools,omitempty"`
 }
 
 type PortalRoute struct {
@@ -48,9 +50,11 @@ func ValidateGatewayConfig(g *GatewayConfig) error {
 		return gatewayError("gateway_ports_invalid", "gateway port range must be within 1-65535")
 	}
 	if g.Tag != "" {
-		return ValidateTag(g.Tag)
+		if err := ValidateTag(g.Tag); err != nil {
+			return err
+		}
 	}
-	return nil
+	return validatePools(g)
 }
 
 func validateGatewayService(svc Service) error {

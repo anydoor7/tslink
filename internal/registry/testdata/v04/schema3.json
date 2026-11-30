@@ -1,0 +1,30 @@
+{
+  "schema_version": 3,
+  "services": [
+    {
+      "name": "board",
+      "type": "proxy",
+      "target": "http://127.0.0.1:4000",
+      "tags": [
+        "tag:tsmain"
+      ],
+      "people_scoped": true,
+      "created_at": "2026-01-02T03:04:05Z",
+      "portal_route": {
+        "port": 8443
+      }
+    }
+  ],
+  "portal": {
+    "enabled": true,
+    "hostname": "door",
+    "owner": "owner@example.com",
+    "gateway": {
+      "enabled": true,
+      "ports": {
+        "from": 8443,
+        "to": 8499
+      }
+    }
+  }
+}

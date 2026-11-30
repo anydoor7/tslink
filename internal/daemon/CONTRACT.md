@@ -26,3 +26,9 @@
 ## Testing fixtures
 
 - launchd XML/state parser regressions require **`cmd/testdata/launchctl/`** fixtures (see README there).
+
+## Instance identity and policy writes
+
+- `InstanceID` (PID + kernel start time) trusts only a current identity sidecar matching the live serve process; the daemon publishes its own as `runtime.json` `daemon_instance_id`.
+- `ProvenStopped`: no PID file, an absent PID, or a provably foreign process. Unknown liveness is not stopped.
+- Foreground `serve` registers its PID under the PID lock before it builds the server or reads the registry; the CLI capability gate holds that lock across its check and write.

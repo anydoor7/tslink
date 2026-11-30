@@ -45,6 +45,11 @@
 
 Normative: [CONTRACT-clock.md](CONTRACT-clock.md) (capture rule, 2030 test clocks, sync reads, pinned behaviour).
 
+## Caller policy
+
+- Machine-caller authorization, blocks, route pools and their invariants: [../callerpolicy/CONTRACT.md](../callerpolicy/CONTRACT.md) (normative here).
+- `runtime.json` `capabilities` lists only enforcement this daemon has fully initialized; it is empty in this build.
+
 ## SSE / MCP events stream
 
 - Named events only: `snapshot`, `update`, `keepalive` — never default `message` / `onmessage`.

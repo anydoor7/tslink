@@ -167,3 +167,8 @@ This index records the app recipe additions; the CLI manifest describes the comp
 - `invite_device_lifetime_test.go`: `invite device` and MCP `invite_device` give a grant they create no expiry, keep an allow-listed person permanent, never move or revive an existing grant, and never mint a permanent grant under a binding that expires; after a member becomes an outsider the first invitation keeps a permanent grant for an unrestricted owner, refuses an expiring binding, and still enforces the guest maximum.
 
 - `startup.go`: `tslink startup list` / `tslink startup set <service> <priority>`; `startup_test.go` drives both through the root command.
+
+# Caller-policy capability gate
+
+- `capability_gate.go`: refuses schema 4 writes a running daemon cannot enforce; holds the daemon PID lock across check and write.
+- `capability_gate_test.go`: decision table, missing-capability naming, and daemon startup ordered after the gated write.

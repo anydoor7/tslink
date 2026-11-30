@@ -11,6 +11,10 @@
 - **`portal` / `door`**: Portal-only mode opt-in; stable routes for private HTTP/file apps.
 - **`mcp`**: JSON-RPC on stdout; **rejects `--json`**. `add`/`template_apply`: no second URL wait; missing first artifact → success + `url_pending`; verified process lost during wait → `daemon_setup_failed`.
 
+## Caller-policy capability gate
+
+- A write needing a daemon capability (`registry.RequiredCapabilities`) runs through `withCapabilityGate`: missing capability → `daemon_upgrade_required` (exit 4, no force); unverifiable daemon → `daemon_capability_unverified` (exit 1); proven stopped → the write proceeds. See `internal/callerpolicy/CONTRACT.md`.
+
 ## Funnel and public exposure
 
 - **`--funnel`** requires explicit **`--public`** on add (or `public_ack: true` in registry). Legacy Funnel entries must be re-added or edited.

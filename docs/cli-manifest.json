@@ -4051,6 +4051,10 @@
       "exit_code": 3,
       "description": "authentication or authorization required or rejected"
     },
+    "caller_rules_legacy_tag_conflict": {
+      "exit_code": 4,
+      "description": "legacy allowed_users tag entries cannot coexist with caller rules mode"
+    },
     "config_load_failed": {
       "exit_code": 2,
       "description": "config.json exists but cannot be read strictly (malformed JSON or an unknown key); commands that would persist its settings refuse to guess"
@@ -4063,6 +4067,10 @@
       "exit_code": 4,
       "description": "a credentialed daemon refuses to send an auth key minted through the Tailscale API to a control server that is not Tailscale's; the service is not started"
     },
+    "daemon_capability_unverified": {
+      "exit_code": 1,
+      "description": "the running daemon or its runtime snapshot could not be verified; nothing was written"
+    },
     "daemon_not_running": {
       "exit_code": 1,
       "description": "the command needs the TSLink daemon and it is not running; next says how to install and start it"
@@ -4074,6 +4082,10 @@
     "daemon_supervision_unverified": {
       "exit_code": 1,
       "description": "a daemon is running but its supervisor could not be verified, so TSLink does not take it over"
+    },
+    "daemon_upgrade_required": {
+      "exit_code": 4,
+      "description": "the running daemon does not advertise the capability that enforces the requested change; nothing was written"
     },
     "endpoint_unavailable": {
       "exit_code": 1,
@@ -4138,6 +4150,14 @@
     "internal_error": {
       "exit_code": 1,
       "description": "unexpected internal failure"
+    },
+    "invalid_caller_rule": {
+      "exit_code": 2,
+      "description": "a service's caller rules, caller_mode or machine_nodes are invalid"
+    },
+    "invalid_policy": {
+      "exit_code": 2,
+      "description": "registry-wide caller policy (blocks, route pools, policy, or schema 4 fields under an older schema_version) is invalid"
     },
     "invalid_request_limits": {
       "exit_code": 2,
@@ -4422,6 +4442,10 @@
     "unknown_config_key": {
       "exit_code": 2,
       "description": "configuration key is not supported"
+    },
+    "upstream_port_denied": {
+      "exit_code": 4,
+      "description": "the service target dials a port that policy.upstream_deny_ports refuses"
     },
     "url_not_ready": {
       "exit_code": 5,

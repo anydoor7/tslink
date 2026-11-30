@@ -44,6 +44,7 @@ internal/daemon/ PID/supervision
 4. Ownership-checked removal; no bypassing supervision without documented flags.
 5. MCP `logs` redaction not a secrecy boundary; see `SECURITY.md`.
 6. Apache 2.0 `LICENSE`; no mandatory fees/telemetry in docs; `COMMERCIAL.md` voluntary.
+7. Caller policy fails closed: fresh WhoIs, single-rule match, no widening on clear, capability-gated writes (`internal/callerpolicy/CONTRACT.md`).
 
 ## Contract & contributor routing (1-hop)
 
@@ -54,6 +55,7 @@ internal/daemon/ PID/supervision
 | [internal/credentials/CONTRACT.md](internal/credentials/CONTRACT.md) | Tiers, Keychain, locks |
 | [internal/registry/CONTRACT.md](internal/registry/CONTRACT.md) | `grantAccess`, `request_limits`, errors |
 | [internal/daemon/CONTRACT.md](internal/daemon/CONTRACT.md) | Supervision, autostart |
+| [internal/callerpolicy/CONTRACT.md](internal/callerpolicy/CONTRACT.md) | Machine callers, blocks, pools, capabilities |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Prerequisites, daemon, troubleshooting |
 | [docs/architecture/decisions-ledger.md](docs/architecture/decisions-ledger.md) | History |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CI policy, local checks |

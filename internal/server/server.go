@@ -467,6 +467,7 @@ type Server struct {
 	syncResultChanged        chan struct{}
 	daemonPID                int
 	daemonStartedAt          time.Time
+	daemonInstanceID         string
 	readyFn                  func() error
 	mcpControlPlane          *MCPControlPlane
 	mcpNode                  *mcpControlPlaneNode
@@ -518,6 +519,7 @@ func New(authKey, controlURL string) (*Server, error) {
 		autoProvisionFunnel: true,
 		daemonPID:           os.Getpid(),
 		daemonStartedAt:     time.Now().UTC(),
+		daemonInstanceID:    currentDaemonInstanceID(),
 		events:              newEventHub(),
 	}, nil
 }
@@ -2109,6 +2111,8 @@ func (s *Server) writeRuntimeSnapshotLocked(registryFingerprint string, complete
 		snapshot = runtimesnapshot.NewPartialSnapshot(s.daemonPID, s.daemonStartedAt, registryFingerprint, time.Now().UTC(), states)
 	}
 	snapshot.Alerts = s.alerts
+	snapshot.DaemonInstanceID = s.daemonInstanceID
+	snapshot.Capabilities = advertisedCapabilities()
 	if writer, ok := s.accessWriter.(interface{ Health() accesslog.Health }); ok {
 		h := writer.Health()
 		snapshot.AccessLog = &h

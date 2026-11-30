@@ -677,6 +677,13 @@ func TestManifestErrorExitTaxonomyMatchesRuntime(t *testing.T) {
 		inspect.WarningCodeRuntimeSnapshotMissing:    &tsruntime.SnapshotError{Status: tsruntime.StatusMissing, Code: inspect.WarningCodeRuntimeSnapshotMissing, Err: errors.New("missing")},
 		inspect.WarningCodeRuntimeSnapshotStale:      &tsruntime.SnapshotError{Status: tsruntime.StatusStale, Code: inspect.WarningCodeRuntimeSnapshotStale, Err: errors.New("stale")},
 		inspect.WarningCodeRuntimeSnapshotUnreadable: &tsruntime.SnapshotError{Status: tsruntime.StatusUnreadable, Code: inspect.WarningCodeRuntimeSnapshotUnreadable, Err: errors.New("unreadable")},
+		// Caller-policy foundation (registry schema 4 and the capability gate).
+		registry.CodeInvalidCallerRule:            registry.ValidateService(registry.Service{Name: "db", Type: registry.TypeTCP, Target: "localhost:5432", CallerMode: "rules"}),
+		registry.CodeCallerRulesLegacyTagConflict: registry.ValidateService(registry.Service{Name: "web", Type: registry.TypeProxy, Target: "http://127.0.0.1:3000", AllowedUsers: []string{"tag:old"}, CallerMode: "rules"}),
+		registry.CodeUpstreamPortDenied:           registry.CodedError{Code: registry.CodeUpstreamPortDenied, Message: "target port denied"},
+		registry.CodeInvalidPolicy:                registry.CodedError{Code: registry.CodeInvalidPolicy, Message: "invalid block"},
+		codeDaemonUpgradeRequired:                 daemonUpgradeRequired([]string{"callers"}),
+		codeDaemonCapabilityUnverified:            daemonCapabilityUnverified("unidentified"),
 	}
 	manifest := errorCodeManifest()
 	if len(manifest) != len(tests) {
@@ -1052,9 +1059,11 @@ func TestCompactManifestStaysBelowAgentTokenBudget(t *testing.T) {
 	// that and no more. Unified access adds four stable failure codes and four
 	// add lifetime/disclosure flags (6183 bytes); retain a bounded 6250 ceiling.
 	// limits set adds one command group with one leaf and five flags (6344
-	// measured); 6400 keeps that and no more.
-	if len(data) >= 6400 {
-		t.Fatalf("compact manifest = %d bytes, want < 6400", len(data))
+	// measured); 6400 keeps that and no more. The caller-policy foundation
+	// registers six error codes and no command (6557 measured); 6600 keeps
+	// that and no more.
+	if len(data) >= 6600 {
+		t.Fatalf("compact manifest = %d bytes, want < 6600", len(data))
 	}
 	compact := CompactManifest()
 	if compact.ErrorCodes[registry.CodeURLNotReady] != 5 {

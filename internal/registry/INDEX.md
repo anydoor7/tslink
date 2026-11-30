@@ -85,3 +85,10 @@ This index records the people sharing lifecycle implementation and regression te
 
 - `startup_priority.go`: `startup-priority.json` beside `registry.json`, the operator's node start-order hints, and `StartupOrder` (higher first, registry order on ties). Kept out of the strictly decoded registry so builds that predate it keep serving every service.
 - `startup_priority_test.go`: round trip, `add` keeps a priority, refusals, strict decoding, unreadable states, registry.json left byte-identical.
+
+# Caller policy (schema 4)
+
+- `callers.go`: schema 4 version, per-service caller fields, schema gate, write-boundary check, `RequiredCapabilities`.
+- `blocks.go`, `pools.go`, `policy.go`: kill-switch blocks, gateway route pools, registry policy and upstream deny list.
+- `agent_schema_test.go`: v0.4 byte-identical round trips, schema 4 round trip and fallback, strict decoding, isolation and refusal tables.
+- [testdata/v04/](testdata/v04/): registries written by the v0.4 writer.

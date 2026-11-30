@@ -177,6 +177,12 @@ var table = []Code{
 	{"mcp_person_owner_required", ExitAuth, Command, "The owner must add the person before a reduced MCP scope can grant access"},
 	{"mcp_scope_denied", ExitAuth, Command, "MCP identity scope refuses this app, tool, duration or expired binding"},
 	{"mcp_audit_unavailable", ExitError, Command, "MCP mutation intent could not be journaled, or its completion receipt failed; completion failures explicitly retain an unknown outcome"},
+	{"invalid_caller_rule", ExitUsage, Service, "a service's caller rules, caller_mode or machine_nodes are invalid"},
+	{"caller_rules_legacy_tag_conflict", ExitConflict, Service, "legacy allowed_users tag entries cannot coexist with caller rules mode"},
+	{"upstream_port_denied", ExitConflict, Service, "the service target dials a port that policy.upstream_deny_ports refuses"},
+	{"invalid_policy", ExitUsage, Command, "registry-wide caller policy (blocks, route pools, policy, or schema 4 fields under an older schema_version) is invalid"},
+	{"daemon_upgrade_required", ExitConflict, Command, "the running daemon does not advertise the capability that enforces the requested change; nothing was written"},
+	{"daemon_capability_unverified", ExitError, Command, "the running daemon or its runtime snapshot could not be verified; nothing was written"},
 }
 
 var byCode = func() map[string]Code {

@@ -22,6 +22,7 @@ import (
 
 	"github.com/anydoor7/tslink/internal/accesslog"
 	"github.com/anydoor7/tslink/internal/atomicfile"
+	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/config"
 	"github.com/anydoor7/tslink/internal/duration"
 	"github.com/anydoor7/tslink/internal/filelock"
@@ -527,6 +528,13 @@ type Service struct {
 	PortalOnly  bool         `json:"portal_only,omitempty"`
 	Upstream    string       `json:"upstream,omitempty"`
 
+	// Caller rules (schema 4). CallerMode "rules" is written with the first
+	// rule and survives deleting every rule; MachineNodes only grows. Neither
+	// returns to legacy access without an owner's explicit widening.
+	Callers      []callerpolicy.Rule `json:"callers,omitempty"`
+	CallerMode   string              `json:"caller_mode,omitempty"`
+	MachineNodes []string            `json:"machine_nodes,omitempty"`
+
 	// funnelExpiryUndecided is set only by UnmarshalJSON, for a Funnel entry
 	// whose stored funnel_expires_at is absent or null. In memory a nil
 	// FunnelExpiresAt on a Funnel service means never; this marker is what
@@ -661,6 +669,8 @@ type Registry struct {
 	Portal        *PortalConfig   `json:"portal,omitempty"`
 	Guests        []GuestGrant    `json:"guests,omitempty"`
 	Requests      []AccessRequest `json:"access_requests,omitempty"`
+	Blocks        []Block         `json:"blocks,omitempty"`
+	Policy        *Policy         `json:"policy,omitempty"`
 }
 
 type RegistryFileState string
@@ -695,6 +705,8 @@ type registryWire struct {
 	Portal        *PortalConfig     `json:"portal,omitempty"`
 	Guests        []GuestGrant      `json:"guests,omitempty"`
 	Requests      []AccessRequest   `json:"access_requests,omitempty"`
+	Blocks        []Block           `json:"blocks,omitempty"`
+	Policy        *Policy           `json:"policy,omitempty"`
 }
 
 var unknownJSONFieldRegexp = regexp.MustCompile(`^json: unknown field "([^"]+)"$`)
@@ -774,6 +786,9 @@ func ValidateService(svc Service) error {
 	}
 	if svc.Type == TypeTCP && svc.RequestLimits != nil {
 		return CodedError{Code: CodeInvalidRequestLimits, Message: "HTTP request_limits are not supported for tcp services"}
+	}
+	if err := validateServiceCallers(svc); err != nil {
+		return err
 	}
 	allow := svc.AllowedUsers
 	if svc.GuestGate {
@@ -1164,8 +1179,14 @@ func decodeForRuntime(data []byte) (*Registry, []ServiceIssue, error) {
 	if err := strictJSONDecode(data, &wire); err != nil {
 		return nil, nil, configDecodeError("registry", err)
 	}
-	reg := &Registry{SchemaVersion: wire.SchemaVersion, Services: make([]Service, 0, len(wire.Services)), People: wire.People, Portal: wire.Portal, Guests: wire.Guests, Requests: wire.Requests}
+	reg := &Registry{SchemaVersion: wire.SchemaVersion, Services: make([]Service, 0, len(wire.Services)), People: wire.People, Portal: wire.Portal, Guests: wire.Guests, Requests: wire.Requests, Blocks: wire.Blocks, Policy: wire.Policy}
 	if err := migrate(reg); err != nil {
+		return nil, nil, err
+	}
+	if err := validatePolicy(reg.Policy); err != nil {
+		return nil, nil, err
+	}
+	if err := validateBlocks(reg.Blocks, reg.Policy); err != nil {
 		return nil, nil, err
 	}
 	if err := validatePeople(reg.People); err != nil {
@@ -1219,9 +1240,16 @@ func decodeForRuntime(data []byte) (*Registry, []ServiceIssue, error) {
 			issues = append(issues, ServiceIssue{Index: index, Name: name, Service: svc, Err: err})
 			continue
 		}
+		if err := policyServiceError(reg.Policy, svc); err != nil {
+			issues = append(issues, ServiceIssue{Index: index, Name: name, Service: svc, Err: err})
+			continue
+		}
 		reg.Services = append(reg.Services, svc)
 	}
 	if err := ValidateGateway(reg); err != nil {
+		return nil, nil, err
+	}
+	if err := requireAgentSchema(reg, issues); err != nil {
 		return nil, nil, err
 	}
 	return reg, issues, nil
@@ -1410,7 +1438,7 @@ func migrate(reg *Registry) error {
 	}
 
 	switch version {
-	case LegacyRegistrySchemaVersion, CurrentRegistrySchemaVersion, GatewayRegistrySchemaVersion:
+	case LegacyRegistrySchemaVersion, CurrentRegistrySchemaVersion, GatewayRegistrySchemaVersion, AgentRegistrySchemaVersion:
 		reg.SchemaVersion = version
 		return nil
 	default:
@@ -1524,6 +1552,9 @@ func save(path string, reg *Registry) error {
 			return e
 		}
 	}
+	if err := validateAgentFieldsForWrite(reg); err != nil {
+		return err
+	}
 	if reg.Services == nil {
 		reg.Services = []Service{}
 	}
@@ -1540,6 +1571,9 @@ func save(path string, reg *Registry) error {
 	pending := snapshotGuestUsage(path)
 	if hasGatewayFields(reg) {
 		reg.SchemaVersion = GatewayRegistrySchemaVersion
+	}
+	if hasAgentFields(reg) {
+		reg.SchemaVersion = AgentRegistrySchemaVersion
 	}
 	originalGuests := append([]GuestGrant(nil), reg.Guests...)
 	for i := range reg.Guests {

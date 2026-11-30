@@ -136,6 +136,33 @@ type Snapshot struct {
 	Partial             bool              `json:"partial,omitempty"`
 	GlobalError         *ServiceError     `json:"global_error,omitempty"`
 	Services            []ServiceSnapshot `json:"services"`
+
+	// DaemonInstanceID names the writing process (daemon.InstanceID); the CLI
+	// trusts the fields below only when it matches the live verified daemon.
+	DaemonInstanceID string `json:"daemon_instance_id,omitempty"`
+	// Capabilities lists the callerpolicy capabilities whose enforcement is
+	// fully initialized in this daemon. Absent means none: a daemon that does
+	// not write the field is treated as having no capability.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// PolicyAppliedRevision is the last policy_revision whose effects the
+	// daemon applied, revoked connections included. PolicyClosePending is a
+	// revision whose policy is installed while revoked connections have not
+	// all closed yet; it never advances PolicyAppliedRevision.
+	PolicyAppliedRevision uint64 `json:"policy_applied_revision,omitempty"`
+	PolicyClosePending    uint64 `json:"policy_close_pending,omitempty"`
+}
+
+// HasCapability reports whether the snapshot advertises name.
+func (s *Snapshot) HasCapability(name string) bool {
+	if s == nil {
+		return false
+	}
+	for _, c := range s.Capabilities {
+		if c == name {
+			return true
+		}
+	}
+	return false
 }
 
 type ServiceSnapshot struct {
@@ -325,7 +352,12 @@ func RegistryFingerprint(reg *registry.Registry, issues []registry.ServiceIssue)
 	sort.SliceStable(isolated, func(i, j int) bool { return isolated[i].Index < isolated[j].Index })
 	canonical := registry.Registry{Services: make([]registry.Service, 0, len(valid)+len(isolated))}
 	if reg != nil {
+		// Portal carries route pools and each service its caller rules.
+		// Blocks and policy are runtime inputs too; all are omitted when
+		// empty, so a registry without them keeps its earlier fingerprint.
 		canonical.Portal = reg.Portal
+		canonical.Blocks = reg.Blocks
+		canonical.Policy = reg.Policy
 	}
 	for len(valid) > 0 || len(isolated) > 0 {
 		if len(isolated) > 0 && (len(valid) == 0 || isolated[0].Index <= len(canonical.Services)) {
