@@ -10,6 +10,8 @@ import (
 
 	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/registry"
+	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/tailcfg"
 )
 
 func TestAdmitFreezeAndUpstreamDeny(t *testing.T) {
@@ -74,6 +76,54 @@ func TestAdmittedConnectionRevokedAfterPolicyInstall(t *testing.T) {
 	case <-ch[0]:
 	default:
 		t.Fatal("revoke channel not closed after unregister")
+	}
+}
+
+func TestRevokeIsolateHonorsAdmissionAttestation(t *testing.T) {
+	rt := newCallerRuntime()
+	now := time.Date(2030, 3, 4, 0, 0, 0, 0, time.UTC)
+	tag := "tag:agent-x"
+	admitted := newAttestation(&apitype.WhoIsResponse{
+		Node: &tailcfg.Node{Tags: []string{tag}, StableID: tailcfg.StableNodeID("n1")},
+	}, now)
+	staleIdentify := func(context.Context) *attestation {
+		return newAttestation(&apitype.WhoIsResponse{Node: &tailcfg.Node{}}, now)
+	}
+	ctx, done := rt.conns.register(context.Background(), &trackedConn{
+		service: "app", att: admitted, identify: staleIdentify,
+	})
+	defer done()
+	rt.policy = installedPolicy{blocks: []registry.Block{{
+		ID: "b_iso", Kind: registry.BlockKindIsolate, Principal: tag,
+		Scope: registry.BlockScope{Apps: []string{"app"}},
+		Reason: "stop", By: "o", Revision: 4, CreatedAt: now,
+	}}}
+	ch := rt.revokePolicy(now)
+	if len(ch) != 1 {
+		t.Fatalf("revoke = %d channels, want isolate by admission tags", len(ch))
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("connection not canceled within 2s")
+	}
+}
+
+func TestAdmitSnapshotsIdentityForRevoke(t *testing.T) {
+	rt := newCallerRuntime()
+	now := time.Date(2030, 3, 5, 0, 0, 0, 0, time.UTC)
+	tag := "tag:agent-x"
+	calls := 0
+	identify := func(context.Context) *attestation {
+		calls++
+		return newAttestation(&apitype.WhoIsResponse{
+			Node: &tailcfg.Node{Tags: []string{tag}, StableID: tailcfg.StableNodeID("n1")},
+		}, now)
+	}
+	_, done, _ := rt.admit(context.Background(), &trackedConn{service: "app", identify: identify})
+	defer done()
+	if calls != 1 {
+		t.Fatalf("identify calls = %d, want one snapshot at admission", calls)
 	}
 }
 

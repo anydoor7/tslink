@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/anydoor7/tslink/internal/registry"
+	"tailscale.com/client/tailscale/apitype"
 )
 
 // isAllowed checks whether a caller (identified by login and node tags)
@@ -29,14 +30,19 @@ func ACLMiddleware(allowedUsers []string, localClient *LocalClient) func(http.Ha
 				return
 			}
 
-			if localClient == nil {
-				slog.Warn("acl: no local client available")
-				accessDeny(r, "acl")
-				writeAccessDenial(w, r, accessDenial{Visitor: "whois_failed"})
-				return
+			var whois *apitype.WhoIsResponse
+			var err error
+			if cached, ok := admissionWhois(r.Context()); ok {
+				whois = cached
+			} else {
+				if localClient == nil {
+					slog.Warn("acl: no local client available")
+					accessDeny(r, "acl")
+					writeAccessDenial(w, r, accessDenial{Visitor: "whois_failed"})
+					return
+				}
+				whois, err = localClient.WhoIs(r.Context(), r.RemoteAddr)
 			}
-
-			whois, err := localClient.WhoIs(r.Context(), r.RemoteAddr)
 			if err != nil && accessGoneBeforeDecision(r) {
 				return
 			}

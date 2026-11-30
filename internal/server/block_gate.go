@@ -8,6 +8,7 @@ import (
 
 	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/registry"
+	"tailscale.com/client/tailscale/apitype"
 )
 
 // policyDenial answers a request the installed policy refuses. The page
@@ -74,6 +75,15 @@ func (c *callerRuntime) serveAdmitted(w http.ResponseWriter, r *http.Request, en
 	defer done()
 	defer rw.finish()
 	next.ServeHTTP(rw, r.WithContext(ctx))
+}
+
+// admissionWhois reuses the WhoIs captured at policy admission for a later
+// gate that would otherwise identify the caller again.
+func admissionWhois(ctx context.Context) (*apitype.WhoIsResponse, bool) {
+	if entry := trackedFromContext(ctx); entry != nil && entry.att != nil && entry.att.who != nil {
+		return entry.att.who, true
+	}
+	return nil, false
 }
 
 // trackAttestation records a fresh WhoIs made after admission on the

@@ -77,8 +77,21 @@ func (c *callerRuntime) admit(ctx context.Context, t *trackedConn) (context.Cont
 			return ctx, nil, d
 		}
 		ctx, done := c.conns.register(ctx, t)
+		c.snapshotConnIdentity(ctx, t)
 		c.policyMu.RUnlock()
 		return ctx, done, d
+	}
+}
+
+// snapshotConnIdentity records who admitted a tailnet connection so a later
+// isolate matches the identity at establish time, not a fresh WhoIs after tags
+// change.
+func (c *callerRuntime) snapshotConnIdentity(ctx context.Context, t *trackedConn) {
+	if t.public || t.identify == nil || t.att != nil {
+		return
+	}
+	if att := t.identify(ctx); att != nil {
+		t.att = att
 	}
 }
 
@@ -98,16 +111,8 @@ func (c *callerRuntime) revokePolicy(now time.Time) []<-chan struct{} {
 	}
 	return c.conns.revoke(func(t trackedConn) string {
 		d := policy.decide(t, now)
-		if d.NeedIdentity {
-			if t.identify != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), identifyTimeout)
-				t.att = t.identify(ctx)
-				cancel()
-			}
-			if t.att == nil {
-				return callerpolicy.ReasonIsolated
-			}
-			d = policy.decide(t, now)
+		if d.NeedIdentity && t.att == nil {
+			return callerpolicy.ReasonIsolated
 		}
 		return d.Reason
 	})

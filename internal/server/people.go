@@ -54,6 +54,10 @@ func peopleMiddleware(callers *callerRuntime, path string, initial registry.Serv
 			// who is the request's one fresh WhoIs once a decision needs it.
 			var who *apitype.WhoIsResponse
 			identify := func() bool {
+				if cached, ok := admissionWhois(r.Context()); ok {
+					who = cached
+					return true
+				}
 				lc, err := provide()
 				if err == nil && lc != nil {
 					who, err = lc.WhoIs(r.Context(), r.RemoteAddr)
