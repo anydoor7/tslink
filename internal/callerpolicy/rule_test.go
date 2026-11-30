@@ -53,6 +53,7 @@ func TestRuleValidateTable(t *testing.T) {
 		{"note too long", func(r *Rule) { r.Note = strings.Repeat("a", MaxNoteRunes+1) }, false},
 		{"note control", func(r *Rule) { r.Note = "a\nb" }, false},
 		{"note bidi separator", func(r *Rule) { r.Note = "a\u2028b" }, false},
+		{"note bidi override", func(r *Rule) { r.Note = "a\u202Eb" }, false},
 	}
 	for _, c := range cases {
 		r := validRule()

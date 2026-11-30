@@ -16,7 +16,7 @@ const (
 )
 
 // The capability gate's seams. The PID lock is the lock a starting daemon
-// takes to register itself before it reads any registry, so holding it
+// takes to register itself before it applies any registry state, so holding it
 // across the check and the write closes the window in which a stopped daemon
 // starts and reads policy it cannot enforce.
 var (
@@ -40,6 +40,10 @@ type capabilityGateOutcome struct {
 // none means write runs directly, exactly as before the gate existed. There
 // is deliberately no force flag: an older daemon that cannot read the result
 // keeps serving private nodes on its previous policy.
+//
+// write must not start or wait for a daemon: daemon startup needs the same
+// lock. A registry whose schema 4 content needs no capability (a policy
+// section alone) passes without the lock.
 func withCapabilityGate(required []string, write func() error) (capabilityGateOutcome, error) {
 	if len(required) == 0 {
 		return capabilityGateOutcome{}, write()

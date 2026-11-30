@@ -21,7 +21,7 @@ func (e pathError) Unwrap() error { return ErrPathNoncanonical }
 // never decodes or rewrites it, so the form that matched a prefix is the form
 // the backend receives. Refused: anything not starting with "/", a literal
 // backslash or semicolon, an empty segment, a "." or ".." segment, an invalid
-// percent escape, an escaped slash, backslash, dot, percent or NUL, and a
+// percent escape, an escaped slash, backslash, dot, percent, semicolon or NUL, and a
 // decoded path that is not UTF-8 or holds a control character.
 func CheckPath(escaped string) error {
 	if !strings.HasPrefix(escaped, "/") {
@@ -45,8 +45,8 @@ func CheckPath(escaped string) error {
 		}
 		b := unhex(escaped[i+1])<<4 | unhex(escaped[i+2])
 		switch b {
-		case '/', '\\', '.', '%', 0:
-			return pathError{"path escapes a slash, backslash, dot, percent or NUL"}
+		case '/', '\\', '.', '%', ';', 0:
+			return pathError{"path escapes a slash, backslash, dot, percent, semicolon or NUL"}
 		}
 		decoded = append(decoded, b)
 		i += 2

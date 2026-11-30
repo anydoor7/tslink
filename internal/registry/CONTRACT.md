@@ -27,5 +27,6 @@
 
 - Fields: `services[].callers|caller_mode|machine_nodes`, `blocks`, `portal.gateway.pools`, `policy`. Any present writes `schema_version: 4`; clearing all returns to the minimal 3/2/1. Older binaries refuse 4; schema 4 fields under an older declared version → `invalid_policy`.
 - Strict decoding reaches every nested rule, block, pool and policy key. Invalid caller fields isolate one service (`invalid_caller_rule`, `caller_rules_legacy_tag_conflict`), as does a target on a denied port (`upstream_port_denied`); invalid blocks, pools or policy fail the file (`invalid_policy`). The write boundary rechecks all of it.
+- Readers validate `policy.policy_revision` but no writer increments it yet; any writer of callers, blocks, pools or deny ports must bump it under the registry lock. Dropping the `policy` section on fallback resets the revision; the confirmation protocol must not accept an applied revision from before a reset.
 - The runtime fingerprint covers callers, pools, blocks and policy and is unchanged for a registry without them.
 - Semantics: [../callerpolicy/CONTRACT.md](../callerpolicy/CONTRACT.md). Before reinstalling an older release, clear every schema 4 field until `registry check` shows schema ≤3.

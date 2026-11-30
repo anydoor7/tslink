@@ -44,7 +44,7 @@ internal/daemon/ PID/supervision
 4. Ownership-checked removal; no bypassing supervision without documented flags.
 5. MCP `logs` redaction not a secrecy boundary; see `SECURITY.md`.
 6. Apache 2.0 `LICENSE`; no mandatory fees/telemetry in docs; `COMMERCIAL.md` voluntary.
-7. Caller policy fails closed: fresh WhoIs, single-rule match, no widening on clear, capability-gated writes (`internal/callerpolicy/CONTRACT.md`).
+7. Caller policy fails closed: fresh WhoIs, single-rule match, no widening on clear, capability-gated writes; a daemon enforces only what it advertises (`internal/callerpolicy/CONTRACT.md`).
 
 ## Contract & contributor routing (1-hop)
 

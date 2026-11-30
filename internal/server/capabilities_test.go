@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,6 +107,42 @@ func TestSyncNodes_NewerRegistrySchemaClosesOnlyFunnel(t *testing.T) {
 	}
 	if snapshot.GlobalError == nil || snapshot.GlobalError.Code != registry.CodeRegistryReloadInvalid {
 		t.Fatalf("global error = %+v", snapshot.GlobalError)
+	}
+	s.closeAllNodes()
+}
+
+// A build that reads schema 4 but enforces none of it refuses such a registry
+// at startup and on reload instead of serving it as legacy access.
+func TestSyncNodes_UnenforcedPolicyFailsClosed(t *testing.T) {
+	testenv.SetHome(t, t.TempDir())
+	if err := config.EnsureDir(); err != nil {
+		t.Fatal(err)
+	}
+	regPath := writeRegistry(t, nil)
+	s, err := New("key", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicListener := &fakeListener{}
+	s.nodes["public-app"] = &ServiceNode{service: registry.Service{Name: "public-app", Type: registry.TypeProxy, Funnel: true}, funnelListenerActive: true, listener: publicListener, cancel: func() {}}
+	rules := `{"schema_version":4,"services":[{"name":"docs","type":"proxy","target":"http://127.0.0.1:1","created_at":"2030-01-01T00:00:00Z","caller_mode":"rules","callers":[{"principal":"tag:agent","methods":["GET"]}]}]}`
+	if err := os.WriteFile(regPath, []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldSettle := registrySettleDelay
+	registrySettleDelay = time.Millisecond
+	t.Cleanup(func() { registrySettleDelay = oldSettle })
+	if err := s.syncNodes(context.Background()); err == nil || !strings.Contains(err.Error(), "callers") {
+		t.Fatalf("syncNodes() = %v, want refusal naming the callers capability", err)
+	}
+	if s.nodeRunning("docs") {
+		t.Fatal("a service with unenforced caller rules was started")
+	}
+	if !publicListener.closed.Load() {
+		t.Fatal("the Funnel listener survived an unenforceable registry")
+	}
+	if unenforcedPolicyError(&registry.Registry{Policy: &registry.Policy{PolicyRevision: 3}}) != nil {
+		t.Fatal("a policy section without enforced fields was refused")
 	}
 	s.closeAllNodes()
 }

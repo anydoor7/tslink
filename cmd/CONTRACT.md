@@ -13,7 +13,7 @@
 
 ## Caller-policy capability gate
 
-- A write needing a daemon capability (`registry.RequiredCapabilities`) runs through `withCapabilityGate`: missing capability → `daemon_upgrade_required` (exit 4, no force); unverifiable daemon → `daemon_capability_unverified` (exit 1); proven stopped → the write proceeds. See `internal/callerpolicy/CONTRACT.md`.
+- A write needing a daemon capability (`registry.RequiredCapabilities`) runs through `withCapabilityGate`: missing capability → `daemon_upgrade_required` (exit 4, no force); unverifiable daemon → `daemon_capability_unverified` (exit 1); proven stopped → the write proceeds. No command writes schema 4 fields yet; the first one wires the gate in the same commit. See `internal/callerpolicy/CONTRACT.md`.
 
 ## Funnel and public exposure
 

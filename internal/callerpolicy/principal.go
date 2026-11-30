@@ -62,9 +62,15 @@ func ValidateText(field, value string, maxRunes int, required bool) error {
 		return fmt.Errorf("%s exceeds %d characters", field, maxRunes)
 	}
 	for _, r := range value {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || isBidiControl(r) {
 			return fmt.Errorf("%s contains a control character", field)
 		}
 	}
 	return nil
+}
+
+// isBidiControl reports Unicode bidirectional formatting characters, which
+// can make free text read differently in CLI and audit output.
+func isBidiControl(r rune) bool {
+	return (r >= '\u202A' && r <= '\u202E') || (r >= '\u2066' && r <= '\u2069') || r == '\u200E' || r == '\u200F'
 }

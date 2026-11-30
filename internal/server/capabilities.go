@@ -1,9 +1,13 @@
 package server
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/anydoor7/tslink/internal/daemon"
+	"github.com/anydoor7/tslink/internal/registry"
 )
 
 // advertisedCapabilities is what this daemon writes to runtime.json
@@ -24,4 +28,23 @@ func currentDaemonInstanceID() string {
 		return ""
 	}
 	return id
+}
+
+// unenforcedPolicyError refuses a registry carrying policy this daemon does
+// not enforce. A build that reads schema 4 without enforcing a field must
+// treat it like an unreadable registry, never serve as if it were absent: a
+// CLI may write to a stopped daemon, and the next daemon to start can be such
+// a build.
+func unenforcedPolicyError(reg *registry.Registry) error {
+	var missing []string
+	advertised := advertisedCapabilities()
+	for _, name := range registry.RequiredCapabilities(reg) {
+		if !slices.Contains(advertised, name) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("registry requires capabilities this daemon does not enforce: %s; upgrade TSLink", strings.Join(missing, ", "))
 }

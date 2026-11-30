@@ -940,6 +940,9 @@ func (s *Server) syncNodesAtGeneration(ctx context.Context, startup bool, genera
 	// than declaring a later, unread replacement applied.
 	watchFile, _ := os.Stat(regPath)
 	reg, registryIssues, err := loadRegistryForRuntimeSettled(generationCtx, regPath)
+	if err == nil {
+		err = unenforcedPolicyError(reg)
+	}
 	if err != nil {
 		s.failClosedGlobalRegistryError(generation, err)
 		return outcome, err

@@ -48,6 +48,8 @@ func TestCheckPathTable(t *testing.T) {
 		"/a%252fb":      "double encoded slash",
 		"/a%25":         "escaped percent",
 		"/a%00":         "escaped NUL",
+		"/api/..%3B/x":  "escaped semicolon",
+		"/a%3bb":        "escaped semicolon lower",
 		"/a%":           "truncated escape",
 		"/a%2":          "short escape",
 		"/a%zz":         "invalid hex",
@@ -100,7 +102,7 @@ func TestPrefixMatchesSegmentBoundary(t *testing.T) {
 // path decodes to one cleaned path with no traversal, and a matching prefix
 // still contains the decoded path at a segment boundary.
 func FuzzCheckPath(f *testing.F) {
-	for _, seed := range []string{"/", "/api/x", "/a%2fb", "/%2e%2e/", "/a//b", "/caf%C3%A9", "/a/../b", "/a\\b", "/api%2F..%2Fadmin"} {
+	for _, seed := range []string{"/", "/api/x", "/a%2fb", "/%2e%2e/", "/a//b", "/caf%C3%A9", "/a/../b", "/a\\b", "/api%2F..%2Fadmin", "/api/..%3B/admin"} {
 		f.Add(seed, "/api/")
 	}
 	f.Fuzz(func(t *testing.T, p, prefix string) {
