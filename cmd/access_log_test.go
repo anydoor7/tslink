@@ -17,6 +17,7 @@ import (
 	"github.com/anydoor7/tslink/internal/mcpscope"
 	"github.com/anydoor7/tslink/internal/registry"
 	"github.com/anydoor7/tslink/internal/testenv"
+	"github.com/spf13/cobra"
 )
 
 func TestAccessLogCLIAndMCP(t *testing.T) {
@@ -126,7 +127,7 @@ func TestAccessTrafficSurfaces(t *testing.T) {
 	}
 	rootCmd.PersistentFlags().Set("json", "true")
 	t.Cleanup(func() {
-		logCmd.Flags().Set("limit", "100")
+		resetFlags(logCmd, "limit")
 		rootCmd.PersistentFlags().Set("json", "false")
 	})
 	stdout := captureStdout(t, func() {
@@ -335,11 +336,7 @@ func TestAccessCommandsThroughCobra(t *testing.T) {
 	logCmd.SetOut(&out)
 	t.Cleanup(func() {
 		logCmd.SetOut(nil)
-		logCmd.Flags().Set("limit", "100")
-		logCmd.Flags().Set("decision", "")
-		logCmd.Flags().Set("since", "")
-		logCmd.Flags().Set("who", "")
-		logCmd.Flags().Set("app", "")
+		resetFlags(logCmd, "limit", "decision", "since", "who", "app")
 	})
 	logCmd.Flags().Set("limit", "0")
 	if err = logCmd.RunE(logCmd, nil); err == nil {
@@ -442,5 +439,16 @@ func TestFormatAccessLogCountsAgreeWithTheirNouns(t *testing.T) {
 				t.Errorf("count %d: found %q in %s", tc.n, bad, got)
 			}
 		}
+	}
+}
+
+// resetFlags restores flags on the shared command tree to their defaults
+// and clears Changed: Set alone leaves Changed true, which leaks into
+// whichever test runs next under -shuffle.
+func resetFlags(c *cobra.Command, names ...string) {
+	for _, name := range names {
+		f := c.Flags().Lookup(name)
+		f.Value.Set(f.DefValue)
+		f.Changed = false
 	}
 }

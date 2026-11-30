@@ -130,18 +130,15 @@ func TestAccessLogFollowUsage(t *testing.T) {
 	}
 	for _, flag := range []string{"limit", "since", "until"} {
 		value := map[string]string{"limit": "5", "since": "1h", "until": "2030-01-02T00:00:00Z"}[flag]
+		resetFlags(logCmd, "follow", "limit", "since", "until")
 		logCmd.Flags().Set("follow", "true")
 		logCmd.Flags().Set(flag, value)
 		err := logCmd.RunE(logCmd, nil)
-		logCmd.Flags().Set("follow", "false")
-		logCmd.Flags().Lookup(flag).Changed = false
-		logCmd.Flags().Set(flag, map[string]string{"limit": "100"}[flag])
-		logCmd.Flags().Lookup(flag).Changed = false
 		if output.ExitCode(err) != output.ExitUsage || !strings.Contains(err.Error(), "--"+flag) {
 			t.Fatalf("--follow --%s: %v", flag, err)
 		}
 	}
-	logCmd.Flags().Lookup("follow").Changed = false
+	resetFlags(logCmd, "follow", "limit", "since", "until")
 }
 
 // MCP access_log: the scope's authority filter runs before cursor paging, the

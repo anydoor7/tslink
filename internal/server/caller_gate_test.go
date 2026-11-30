@@ -577,7 +577,8 @@ func TestCallerDeadlineTimerFiresWithoutARequest(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	start := time.Now()
-	_, err = io.Copy(io.Discard, resp.Body)
+	// The cut surfaces as EOF or as a reset; only its timing is asserted.
+	_, _ = io.Copy(io.Discard, resp.Body)
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("stream ended %v after open; deadline was 300ms", elapsed)
 	}

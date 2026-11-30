@@ -98,9 +98,9 @@ var mcpCoveredCommands = map[string]mcpCoveredCommand{
 		Flags:         map[string]string{"app": "apps", "pool": "pools", "all": "all", "for": "for", "reason": "reason"},
 		ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion},
 	},
-	"tslink unblock": {Tools: []string{"unblock"}, Args: []string{"id"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
-	"tslink limits set":          {Tools: []string{"limits_set"}, Args: []string{"app"}, Flags: map[string]string{"max-request-body": "max_body", "ack-unlimited-request-body": "unlimited_ack", "request-header-timeout": "header_timeout", "request-read-timeout": "read_timeout", "idle-timeout": "idle_timeout"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
-	"tslink health set":          {Tools: []string{"health_set"}, Args: []string{"app"}, Flags: map[string]string{"disabled": "disabled", "path": "path", "status-min": "status_min", "status-max": "status_max", "body": "body_contains", "timeout": "timeout", "interval": "interval", "reset": "reset"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink unblock":    {Tools: []string{"unblock"}, Args: []string{"id"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink limits set": {Tools: []string{"limits_set"}, Args: []string{"app"}, Flags: map[string]string{"max-request-body": "max_body", "ack-unlimited-request-body": "unlimited_ack", "request-header-timeout": "header_timeout", "request-read-timeout": "read_timeout", "idle-timeout": "idle_timeout"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink health set": {Tools: []string{"health_set"}, Args: []string{"app"}, Flags: map[string]string{"disabled": "disabled", "path": "path", "status-min": "status_min", "status-max": "status_max", "body": "body_contains", "timeout": "timeout", "interval": "interval", "reset": "reset"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
 	"tslink share": {
 		Tools: []string{"share"},
 		Args:  []string{"target"},

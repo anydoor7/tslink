@@ -306,7 +306,10 @@ func segments(dir string) ([]segment, error) {
 		if !segmentName.MatchString(entry.Name()) {
 			continue
 		}
-		info, err := entry.Info()
+		// Lstat, not entry.Info: on Windows a directory listing reports the
+		// size a segment had when its writer last closed it, so a segment the
+		// daemon still holds open would look like it never grows.
+		info, err := os.Lstat(filepath.Join(dir, entry.Name()))
 		if err != nil {
 			return nil, err
 		}

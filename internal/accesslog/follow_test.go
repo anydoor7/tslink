@@ -338,8 +338,11 @@ func treeDigest(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, path)
-		v := fmt.Sprintf("%s %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())
+		// A directory is compared by mode and by the entries below it: its
+		// own mtime moves with the test's appends on some filesystems.
+		v := info.Mode().String()
 		if info.Mode().IsRegular() {
+			v += fmt.Sprintf(" %d %d", info.Size(), info.ModTime().UnixNano())
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
