@@ -188,7 +188,7 @@ var mcpCoveredCommands = map[string]mcpCoveredCommand{
 		Args:          []string{"service", "tag"},
 		ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion},
 	},
-	"tslink access log": {Tools: []string{"access_log", "access_summary"}, Flags: map[string]string{"app": "app", "who": "who", "since": "since", "until": "until", "decision": "decision", "limit": "limit"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion}},
+	"tslink access log": {Tools: []string{"access_log", "access_summary"}, Flags: map[string]string{"app": "app", "who": "who", "since": "since", "until": "until", "decision": "decision", "limit": "limit", "after": "after_event_id"}, ExcludedFlags: map[string]string{"json": mcpJSONFlagExclusion, "follow": "a long-lived stream does not fit one tool call; MCP clients poll after_event_id with next_after_event_id and gap instead"}},
 	"tslink access explain": {
 		Tools:         []string{"access_explain"},
 		Args:          []string{"service"},

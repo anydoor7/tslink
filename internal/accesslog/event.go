@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/mcpaudit"
 )
 
@@ -67,6 +68,9 @@ type GuestDecision struct {
 	Decision string `json:"decision"`
 	Reason   string `json:"reason"`
 }
+
+// Event is schema version 1. Fields after PathMode were added compatibly:
+// all omitempty, and every reader decodes non-strictly.
 type Event struct {
 	Via           string            `json:"via,omitempty"`
 	Surface       string            `json:"surface,omitempty"`
@@ -90,7 +94,22 @@ type Event struct {
 	MCP           *MCPAudit         `json:"mcp,omitempty"`
 	Guest         *GuestDecision    `json:"guest,omitempty"`
 	PathMode      string            `json:"-"` // selected per-service policy; not HTTP metadata
+	// EventID is assigned by the store worker in append order; any producer
+	// value is replaced.
+	EventID    string `json:"event_id,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`  // TSLink-generated, never an inbound header value
+	CallerKind string `json:"caller_kind,omitempty"` // person or machine
+	Rule       string `json:"rule,omitempty"`        // stable caller-rule ordinal
+	Pool       string `json:"pool,omitempty"`
+	Lease      string `json:"lease,omitempty"`
+	BlockID    string `json:"block_id,omitempty"`
 }
+
+// Caller kinds match the X-TSLink-Caller-Kind header values.
+const (
+	CallerKindPerson  = "person"
+	CallerKindMachine = "machine"
+)
 
 type Options struct {
 	Enabled       *bool  `json:"enabled,omitempty"`
@@ -254,6 +273,21 @@ func tokenSegment(s string) bool {
 	}
 	return len(s) >= 12 && digit && (lower || upper) || len(s) >= 20 && lower && upper
 }
+
+// knownReasons is the reason allowlist; anything else is recorded as
+// "unavailable". client_cancelled stays readable in logs from earlier gateway
+// builds. Caller-policy reasons come from their single source.
+var knownReasons = func() map[string]bool {
+	m := map[string]bool{}
+	for _, r := range []string{"", "acl", "people", "expired", "limits", "preserve_host_unavailable", "backend_unavailable", "granted", "owner", "admin", "revoked", "no_grant", "whois_failed", "registry_unavailable", "cross_origin_blocked", "upstream_down", "conn_gate_drop", "route_changed", "client_canceled", "client_cancelled", "route_closed", "node_closed", "remote_upstream_requires_tag", "remote_upstream_outside_tailnet", "remote_upstream_unavailable", "remote_upstream_not_peer"} {
+		m[r] = true
+	}
+	for _, r := range callerpolicy.Reasons() {
+		m[r] = true
+	}
+	return m
+}()
+
 func sanitize(e Event) Event {
 	if e.Via != "portal" {
 		e.Via = ""
@@ -261,7 +295,7 @@ func sanitize(e Event) Event {
 	e.SchemaVersion = SchemaVersion
 	e.Time = e.Time.UTC()
 	switch e.Kind {
-	case "http", "tcp_open", "tcp_close", "mcp", "guest", "lifecycle":
+	case "http", "tcp_open", "tcp_close", "mcp", "guest", "lifecycle", callerpolicy.EventKindControl:
 	default:
 		e.Kind = "unknown"
 	}
@@ -292,10 +326,7 @@ func sanitize(e Event) Event {
 			e.Reason = ""
 		}
 	}
-	switch e.Reason {
-	// client_cancelled stays readable in logs from earlier gateway builds.
-	case "", "acl", "people", "expired", "limits", "preserve_host_unavailable", "backend_unavailable", "granted", "owner", "admin", "revoked", "no_grant", "whois_failed", "registry_unavailable", "cross_origin_blocked", "upstream_down", "conn_gate_drop", "route_changed", "client_canceled", "client_cancelled", "route_closed", "node_closed", "remote_upstream_requires_tag", "remote_upstream_outside_tailnet", "remote_upstream_unavailable", "remote_upstream_not_peer":
-	default:
+	if !knownReasons[e.Reason] {
 		e.Reason = "unavailable"
 	}
 	switch e.ErrorClass {
@@ -307,6 +338,12 @@ func sanitize(e Event) Event {
 		e.Grant = &Grant{Kind: safeText(e.Grant.Kind, 32), Entry: safeText(e.Grant.Entry, 256)}
 	}
 	e.Connection = safeText(e.Connection, 64)
+	e.EventID = ""
+	e.RequestID = auditCode(e.RequestID)
+	if e.CallerKind != "" && e.CallerKind != CallerKindPerson && e.CallerKind != CallerKindMachine {
+		e.CallerKind = "unknown"
+	}
+	e.Rule, e.Pool, e.Lease, e.BlockID = auditCode(e.Rule), auditCode(e.Pool), auditCode(e.Lease), auditCode(e.BlockID)
 	e = sanitizeAudit(e)
 	return e
 }

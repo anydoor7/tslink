@@ -35,9 +35,12 @@ type Health struct {
 	Enabled        bool            `json:"enabled"`
 	LastWrite      *time.Time      `json:"last_write"`
 	Drops          uint64          `json:"drops"`
-	Size           int64           `json:"size_bytes"`
-	Error          string          `json:"error,omitempty"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// LastDropAt is the most recent drop; a cursor read reports a "dropped"
+	// gap when it is not before the cursor's write time.
+	LastDropAt *time.Time `json:"last_drop_at,omitempty"`
+	Size       int64      `json:"size_bytes"`
+	Error      string     `json:"error,omitempty"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // Store owns one bounded queue and one worker. File operations and fsync never
@@ -57,7 +60,9 @@ type Store struct {
 	closing      atomic.Bool
 	once         sync.Once
 	drops        atomic.Uint64
+	lastDrop     atomic.Int64 // Unix nanoseconds; 0 is never
 	initialDrops uint64
+	ids          eventIDs // worker-owned
 	mu           sync.RWMutex
 	health       Health
 	lock         *os.File
@@ -97,6 +102,9 @@ func newStore(configDir string, opts Options, now func() time.Time, before func(
 	previous := ReadHealth(configDir)
 	s.initialDrops = previous.Drops
 	s.drops.Store(previous.Drops)
+	if previous.LastDropAt != nil {
+		s.lastDrop.Store(previous.LastDropAt.UnixNano())
+	}
 	s.health.LastWrite = previous.LastWrite
 	go s.run()
 	return s, nil
@@ -112,7 +120,7 @@ func (s *Store) RecordResolved(e Event, resolve func() Identity) bool {
 	s.active.Add(1)
 	defer s.active.Add(-1)
 	if s.closing.Load() {
-		s.drops.Add(1)
+		s.drop()
 		return false
 	}
 	if e.Time.IsZero() {
@@ -124,7 +132,7 @@ func (s *Store) RecordResolved(e Event, resolve func() Identity) bool {
 	case s.queue <- queuedEvent{e, resolve}:
 		return true
 	default:
-		s.drops.Add(1)
+		s.drop()
 		return false
 	}
 }
@@ -133,7 +141,17 @@ func (s *Store) Health() Health {
 	h := s.health
 	s.mu.RUnlock()
 	h.Drops = s.drops.Load()
+	if ns := s.lastDrop.Load(); ns != 0 {
+		at := time.Unix(0, ns).UTC()
+		h.LastDropAt = &at
+	}
 	return h
+}
+
+// drop counts one lost event. The clock is read only on this failure path.
+func (s *Store) drop() {
+	s.drops.Add(1)
+	s.lastDrop.Store(s.now().UnixNano())
 }
 
 // Close begins a drain without waiting for disk. Wait is available to a bounded
@@ -203,7 +221,7 @@ func (s *Store) run() {
 			if healthy {
 				healthy = s.write(e)
 			} else {
-				s.drops.Add(1)
+				s.drop()
 			}
 		case <-ticker.C:
 			if !healthy {
@@ -227,7 +245,7 @@ func (s *Store) run() {
 					if healthy {
 						healthy = s.write(e)
 					} else {
-						s.drops.Add(1)
+						s.drop()
 					}
 				default:
 					return
@@ -247,7 +265,7 @@ func (s *Store) write(q queuedEvent) bool {
 	}
 	err := s.append(e)
 	if err != nil {
-		s.drops.Add(1)
+		s.drop()
 	}
 	s.setError(err)
 	return err == nil
@@ -256,6 +274,7 @@ func (s *Store) write(q queuedEvent) bool {
 type segment struct {
 	name string
 	size int64
+	info os.FileInfo // file identity for tails
 }
 
 func segments(dir string) ([]segment, error) {
@@ -278,7 +297,7 @@ func segments(dir string) ([]segment, error) {
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("access log segment is not a regular file")
 		}
-		out = append(out, segment{entry.Name(), info.Size()})
+		out = append(out, segment{entry.Name(), info.Size(), info})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, nil
@@ -327,9 +346,19 @@ func (s *Store) recover() error {
 			if errors.Is(readErr, io.EOF) {
 				break
 			}
+			var stamped struct {
+				EventID string `json:"event_id"`
+			}
 			if readErr != nil || !json.Valid(bytes.TrimSpace(line)) {
 				f.Close()
 				return fmt.Errorf("invalid access log segment")
+			}
+			// Seed the ID floor from disk so IDs stay monotonic across restarts
+			// and clock rollback; a line without an ID predates them.
+			if json.Unmarshal(line, &stamped) == nil {
+				if id, err := parseEventID(stamped.EventID); err == nil {
+					s.ids.observe(id)
+				}
 			}
 			good += int64(len(line))
 		}
@@ -345,6 +374,11 @@ func (s *Store) recover() error {
 	return nil
 }
 func (s *Store) append(e Event) error {
+	id, err := s.ids.next(s.now())
+	if err != nil {
+		return err
+	}
+	e.EventID = id
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err

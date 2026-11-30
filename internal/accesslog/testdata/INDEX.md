@@ -15,3 +15,8 @@ upload history can be reconstructed as zero.
 Empty histories and read failures are exercised separately by Go tests; the
 nonempty fixture serves as their positive control. Expected output must not be
 regenerated from the implementation under test.
+
+# Mixed v0.4/v0.5 fixtures
+
+- `mixed-v04-v05.jsonl`: one segment mixing schema-1 lines from before event IDs with lines carrying `event_id`, `request_id`, `caller_kind`, `rule`, `pool`, `lease`, `block_id`, the `control` kind, caller-policy reasons and one unknown future field.
+- `mixed-expected.json`: hand-specified `Query` results (event IDs in order, counts, truncation, next cursor, gaps) with and without `after_event_id` and an app authority. IDs were computed by an independent encoder, not by the code under test.

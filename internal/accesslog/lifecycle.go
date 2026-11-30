@@ -69,6 +69,8 @@ func (l *Lifecycle) RecordResolved(e Event, resolve func() Identity) bool {
 	store := l.store
 	if store == nil || l.closed {
 		l.health.Drops++
+		at := l.now().UTC()
+		l.health.LastDropAt = &at
 		l.mu.Unlock()
 		return false
 	}
@@ -86,6 +88,9 @@ func (l *Lifecycle) Health() Health {
 		h.LastWrite = written.LastWrite
 		h.Size = written.Size
 		h.Drops += written.Drops - store.initialDrops
+		if written.LastDropAt != nil && (h.LastDropAt == nil || written.LastDropAt.After(*h.LastDropAt)) {
+			h.LastDropAt = written.LastDropAt
+		}
 		if written.UpdatedAt.After(h.UpdatedAt) {
 			h.UpdatedAt = written.UpdatedAt
 		}

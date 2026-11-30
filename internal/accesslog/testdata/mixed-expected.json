@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {"name": "no cursor reads v0.4 and v0.5 lines newest first", "limit": 100,
+     "event_ids": ["01Q3G91RTG0000000000000006", "01Q3G91RTG0000000000000005", "01Q3G91QV80000000000000007", "01Q3G91PW00000000000000002", "01Q3G91PW00000000000000001", "", ""],
+     "count": 7, "truncated": false, "next_after_event_id": "01Q3G91RTG0000000000000006"},
+    {"name": "cursor excludes pre-ID lines and pages oldest first", "after_event_id": "01Q3G91PW00000000000000001", "limit": 100,
+     "event_ids": ["01Q3G91PW00000000000000002", "01Q3G91QV80000000000000007", "01Q3G91RTG0000000000000005", "01Q3G91RTG0000000000000006"],
+     "count": 4, "truncated": false, "next_after_event_id": "01Q3G91RTG0000000000000006"},
+    {"name": "authority filter runs before the page limit", "after_event_id": "01Q3G91PW00000000000000001", "allowed_apps": ["photos"], "limit": 1,
+     "event_ids": ["01Q3G91QV80000000000000007"],
+     "count": 2, "truncated": true, "next_after_event_id": "01Q3G91QV80000000000000007"},
+    {"name": "second authorized page", "after_event_id": "01Q3G91QV80000000000000007", "allowed_apps": ["photos"], "limit": 1,
+     "event_ids": ["01Q3G91RTG0000000000000006"],
+     "count": 1, "truncated": false, "next_after_event_id": "01Q3G91RTG0000000000000006"},
+    {"name": "caught up", "after_event_id": "01Q3G91RTG0000000000000006", "limit": 100,
+     "event_ids": [], "count": 0, "truncated": false, "next_after_event_id": "01Q3G91RTG0000000000000006"},
+    {"name": "cursor not retained is a rotated gap", "after_event_id": "01Q3G91PW00000000000000003", "limit": 100,
+     "event_ids": ["01Q3G91QV80000000000000007", "01Q3G91RTG0000000000000005", "01Q3G91RTG0000000000000006"],
+     "count": 3, "truncated": false, "next_after_event_id": "01Q3G91RTG0000000000000006", "gap_reasons": ["rotated"]}
+  ]
+}

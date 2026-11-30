@@ -21,12 +21,15 @@ type accessLogArguments struct {
 	Until       string `json:"until,omitempty"`
 	Decision    string `json:"decision,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
+	// AfterEventID pages forward from an event_id cursor (MCP after_event_id,
+	// CLI --after).
+	AfterEventID string `json:"after_event_id,omitempty"`
 }
 
 var accessLogNowFn = time.Now
 
 func accessLogFilter(a accessLogArguments, now time.Time) (accesslog.Filter, error) {
-	f := accesslog.Filter{AllowedApps: a.allowedApps, App: a.App, Who: a.Who, Decision: a.Decision, Limit: a.Limit}
+	f := accesslog.Filter{AllowedApps: a.allowedApps, App: a.App, Who: a.Who, Decision: a.Decision, Limit: a.Limit, AfterEventID: a.AfterEventID}
 	if a.Since != "" {
 		at, err := time.Parse(time.RFC3339Nano, a.Since)
 		if err != nil {
@@ -66,19 +69,33 @@ func readAccessLogAt(dir string, a accessLogArguments) (accesslog.Result, error)
 	}
 	return accesslog.Query(dir, f)
 }
+func formatAccessEvent(e accesslog.Event, out io.Writer) {
+	who := e.Identity.Login
+	if e.MCP != nil {
+		who = e.MCP.Principal
+	}
+	if who == "" {
+		who = e.Identity.Node
+	}
+	if who == "" {
+		who = e.Identity.Remote
+	}
+	fmt.Fprintf(out, "%s %s %s %s %s %d %s %s\n", e.Time.Format(time.RFC3339), e.App, who, e.Kind, e.Method, e.Status, e.Decision, e.Reason)
+}
+
+func formatAccessGap(reason string, out io.Writer) {
+	fmt.Fprintf(out, "gap: events may be missing (%s)\n", reason)
+}
+
 func formatAccessLog(r accesslog.Result, out io.Writer) {
 	for _, e := range r.Events {
-		who := e.Identity.Login
-		if e.MCP != nil {
-			who = e.MCP.Principal
-		}
-		if who == "" {
-			who = e.Identity.Node
-		}
-		if who == "" {
-			who = e.Identity.Remote
-		}
-		fmt.Fprintf(out, "%s %s %s %s %s %d %s %s\n", e.Time.Format(time.RFC3339), e.App, who, e.Kind, e.Method, e.Status, e.Decision, e.Reason)
+		formatAccessEvent(e, out)
+	}
+	for _, reason := range r.GapReasons {
+		formatAccessGap(reason, out)
+	}
+	if r.NextAfterEventID != "" {
+		fmt.Fprintf(out, "next --after %s\n", r.NextAfterEventID)
 	}
 	fmt.Fprintf(out, "%d events (%d allowed, %d denied)\n", r.Summary.Count, r.Summary.Allowed, r.Summary.Denied)
 	for _, p := range r.Summary.People {
@@ -158,7 +175,11 @@ func formatAccessHealth(h accesslog.Health, out io.Writer) {
 }
 func init() {
 	var a accessLogArguments
+	var follow bool
 	command := &cobra.Command{Use: "log", Short: "Read local app access history and summaries", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		if follow {
+			return runAccessLogFollow(cmd, a)
+		}
 		if cmd.Flags().Changed("limit") && a.Limit == 0 {
 			return output.ErrUsage("limit must be 1..10000")
 		}
@@ -179,6 +200,8 @@ func init() {
 	command.Flags().StringVar(&a.Until, "until", "", "RFC3339 upper bound (inclusive)")
 	command.Flags().StringVar(&a.Decision, "decision", "", "Filter allowed or denied")
 	command.Flags().IntVar(&a.Limit, "limit", 100, "Maximum returned events (1..10000); summaries cover all matches")
+	command.Flags().StringVar(&a.AfterEventID, "after", "", "Only events after this event_id, oldest first (resume a read or --follow)")
+	command.Flags().BoolVar(&follow, "follow", false, "Tail new events across rotation until interrupted (best effort, read-only)")
 	accessCmd.AddCommand(command)
 	for _, name := range []string{"access_log", "access_summary"} {
 		mcpToolHints[name] = mcpHints(true, false, true, false)
@@ -187,6 +210,7 @@ func init() {
 			"access_summary": "Aggregate matching local access events into audit counts and traffic: HTTP requests, upload/download bytes and last request/allowed times by canonical login and app, with separate public/tagged/unknown buckets and TCP counters. Use access_summary for totals and trends; use access_log for individual events. Summaries cover all matches regardless of the event limit; denied events do not advance last allowed access. No credentials, network calls or writes; suitable for viewer scopes. Query strings, headers and bodies are absent.",
 		}[name], InputSchema: objectSchema(map[string]any{
 			"app": map[string]any{"type": "string"}, "who": map[string]any{"type": "string"}, "since": map[string]any{"type": "string"}, "until": map[string]any{"type": "string"}, "decision": map[string]any{"type": "string", "enum": []string{"allowed", "denied"}}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000},
+			"after_event_id": map[string]any{"type": "string", "description": "Return only events after this event_id, oldest first; continue with next_after_event_id. A gap flag reports rotated or dropped events."},
 		}), OutputSchema: accessLogOutputSchema(name)})
 	}
 }
@@ -195,7 +219,9 @@ func accessLogOutputSchema(name string) map[string]any {
 	if name == "access_summary" {
 		return summary
 	}
-	return objectSchema(map[string]any{"events": map[string]any{"type": "array", "items": nestedObjectSchema("Version 1 privacy-preserving access event.")}, "summary": summary, "truncated": map[string]any{"type": "boolean"}}, "events", "summary", "truncated")
+	return objectSchema(map[string]any{"events": map[string]any{"type": "array", "items": nestedObjectSchema("Version 1 privacy-preserving access event.")}, "summary": summary, "truncated": map[string]any{"type": "boolean"},
+		"next_after_event_id": map[string]any{"type": "string"}, "gap": map[string]any{"type": "boolean"}, "gap_reasons": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{accesslog.GapRotated, accesslog.GapDropped}}},
+	}, "events", "summary", "truncated")
 }
 
 func accessTrafficOutputSchema() map[string]any {

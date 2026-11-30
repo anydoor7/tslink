@@ -437,6 +437,12 @@
       "short": "Read local app access history and summaries",
       "flags": [
         {
+          "name": "after",
+          "type": "string",
+          "scope": "local",
+          "usage": "Only events after this event_id, oldest first (resume a read or --follow)"
+        },
+        {
           "name": "app",
           "type": "string",
           "scope": "local",
@@ -447,6 +453,13 @@
           "type": "string",
           "scope": "local",
           "usage": "Filter allowed or denied"
+        },
+        {
+          "name": "follow",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Tail new events across rotation until interrupted (best effort, read-only)"
         },
         {
           "name": "json",

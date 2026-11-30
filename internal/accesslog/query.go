@@ -26,6 +26,10 @@ type Filter struct {
 	Until       *time.Time `json:"until,omitempty"`
 	Decision    string     `json:"decision,omitempty"`
 	Limit       int        `json:"limit,omitempty"`
+	// AfterEventID pages forward: only events with a greater event_id, oldest
+	// first. Events without an ID (older builds, legacy MCP receipts) predate
+	// cursors and are excluded.
+	AfterEventID string `json:"after_event_id,omitempty"`
 }
 
 func (f Filter) Validate() error {
@@ -37,6 +41,11 @@ func (f Filter) Validate() error {
 	}
 	if f.Since != nil && f.Until != nil && f.Since.After(*f.Until) {
 		return fmt.Errorf("since must not follow until")
+	}
+	if f.AfterEventID != "" {
+		if err := ValidateEventID(f.AfterEventID); err != nil {
+			return fmt.Errorf("after_event_id: %v", err)
+		}
 	}
 	return nil
 }
@@ -176,7 +185,22 @@ type Result struct {
 	Events    []Event `json:"events"`
 	Summary   Summary `json:"summary"`
 	Truncated bool    `json:"truncated"`
+	// NextAfterEventID continues a cursor read: the last returned event_id
+	// (the cursor itself when none), or without a cursor the newest matching
+	// event_id, so a caller can start tailing from a snapshot.
+	NextAfterEventID string `json:"next_after_event_id,omitempty"`
+	// Gap reports that events after the cursor may be missing: "rotated" when
+	// the cursor event is no longer retained, "dropped" when the writer lost
+	// events at or after the cursor's write time. Never silently skipped.
+	Gap        bool     `json:"gap,omitempty"`
+	GapReasons []string `json:"gap_reasons,omitempty"`
 }
+
+// Gap reasons.
+const (
+	GapRotated = "rotated"
+	GapDropped = "dropped"
+)
 
 func (f Filter) matches(e Event) bool {
 	if f.AllowedApps != nil {
@@ -277,9 +301,23 @@ func Query(configDir string, f Filter) (Result, error) {
 	reasons := map[string]*Count{}
 	trafficPeople := map[subjectAppKey]*SubjectAppTraffic{}
 	trafficApps := map[string]*AppTraffic{}
+	cursor := f.AfterEventID
+	cursorFound := false
+	newest := ""
 	consume := func(e Event) {
+		if cursor != "" {
+			if e.EventID == cursor {
+				cursorFound = true
+			}
+			if ValidateEventID(e.EventID) != nil || e.EventID <= cursor {
+				return
+			}
+		}
 		if !f.matches(e) {
 			return
+		}
+		if e.EventID > newest && ValidateEventID(e.EventID) == nil {
+			newest = e.EventID
 		}
 		if f.AllowedApps != nil && e.MCP != nil {
 			m := *e.MCP
@@ -323,7 +361,11 @@ func Query(configDir string, f Filter) (Result, error) {
 		} else {
 			addCount(apps, e.App, e)
 		}
+		// Newest first by time, or oldest first by event_id under a cursor.
 		at := sort.Search(len(r.Events), func(i int) bool { return !r.Events[i].Time.After(e.Time) })
+		if cursor != "" {
+			at = sort.Search(len(r.Events), func(i int) bool { return r.Events[i].EventID > e.EventID })
+		}
 		if at < limit {
 			r.Events = append(r.Events, Event{})
 			copy(r.Events[at+1:], r.Events[at:])
@@ -336,43 +378,18 @@ func Query(configDir string, f Filter) (Result, error) {
 	// Newest segments first; bounded insertion also supports injected clock
 	// rollback and multiple event producers whose timestamps arrive out of order.
 	for i := len(files) - 1; i >= 0; i-- {
-		entry := files[i]
-		file, err := atomicfile.OpenSharedRead(filepath.Join(dir, entry.name))
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
+		if _, err := readSegment(dir, files[i].name, 0, files[i].size, consume); err != nil {
 			return r, err
 		}
-		reader := bufio.NewReaderSize(io.LimitReader(file, entry.size), maxRecordBytes)
-		for {
-			line, readErr := reader.ReadSlice('\n')
-			if readErr == io.EOF {
-				break
-			}
-			if readErr != nil {
-				file.Close()
-				return r, readErr
-			}
-			var e Event
-			if err := json.Unmarshal(line, &e); err != nil {
-				file.Close()
-				return r, fmt.Errorf("invalid access log record")
-			}
-			if e.SchemaVersion != SchemaVersion {
-				file.Close()
-				return r, fmt.Errorf("unsupported access log schema")
-			}
-			consume(e)
+	}
+	if cursor == "" {
+		entries, err := (mcpaudit.Journal{Path: filepath.Join(configDir, "mcp-audit.json")}).Read()
+		if err != nil {
+			return r, err
 		}
-		file.Close()
-	}
-	entries, err := (mcpaudit.Journal{Path: filepath.Join(configDir, "mcp-audit.json")}).Read()
-	if err != nil {
-		return r, err
-	}
-	for _, entry := range entries {
-		consume(fromReceipt(entry))
+		for _, entry := range entries {
+			consume(fromReceipt(entry))
+		}
 	}
 	r.Summary.People = counts(people)
 	r.Summary.Apps = counts(apps)
@@ -397,7 +414,73 @@ func Query(configDir string, f Filter) (Result, error) {
 		r.Summary.Reasons = counts(reasons)
 	}
 	r.Truncated = r.Summary.Count > len(r.Events)
+	r.NextAfterEventID = newest
+	if cursor != "" {
+		r.NextAfterEventID = cursor
+		if len(r.Events) > 0 {
+			r.NextAfterEventID = r.Events[len(r.Events)-1].EventID
+		}
+		r.GapReasons = cursorGaps(configDir, cursor, cursorFound)
+		r.Gap = len(r.GapReasons) > 0
+	}
 	return r, nil
+}
+
+// cursorGaps names the known reasons events after cursor may be missing.
+// Eviction removes whole segments, and clock rollback can place newer IDs in
+// older-named segments, so a cursor that is no longer on disk is reported as
+// rotated rather than reasoned about.
+func cursorGaps(configDir, cursor string, found bool) []string {
+	var reasons []string
+	if !found {
+		reasons = append(reasons, GapRotated)
+	}
+	id, _ := parseEventID(cursor)
+	if h := ReadHealth(configDir); h.LastDropAt != nil && !h.LastDropAt.Before(id.Time()) {
+		reasons = append(reasons, GapDropped)
+	}
+	return reasons
+}
+
+// readSegment decodes the complete records of one segment between byte
+// offsets from and to (a length snapshot). A trailing record without its
+// newline is an in-progress append and is left unread; a complete malformed
+// record is an explicit error. It returns the offset after the last complete
+// record; a missing segment reads as empty at from.
+func readSegment(dir, name string, from, to int64, fn func(Event)) (int64, error) {
+	file, err := atomicfile.OpenSharedRead(filepath.Join(dir, name))
+	if os.IsNotExist(err) {
+		return from, nil
+	}
+	if err != nil {
+		return from, err
+	}
+	defer file.Close()
+	if from > 0 {
+		if _, err := file.Seek(from, io.SeekStart); err != nil {
+			return from, err
+		}
+	}
+	reader := bufio.NewReaderSize(io.LimitReader(file, to-from), maxRecordBytes)
+	at := from
+	for {
+		line, err := reader.ReadSlice('\n')
+		if err == io.EOF {
+			return at, nil
+		}
+		if err != nil {
+			return at, err
+		}
+		var e Event
+		if err := json.Unmarshal(line, &e); err != nil {
+			return at, fmt.Errorf("invalid access log record")
+		}
+		if e.SchemaVersion != SchemaVersion {
+			return at, fmt.Errorf("unsupported access log schema")
+		}
+		at += int64(len(line))
+		fn(e)
+	}
 }
 
 func asciiLogin(s string) string {
