@@ -113,7 +113,7 @@ func TestRevokeIsolateHonorsAdmissionAttestation(t *testing.T) {
 	}
 }
 
-func TestAdmitSnapshotsIdentityForRevoke(t *testing.T) {
+func TestAdmitIdentifiesOnlyWhenIsolateNeedsCaller(t *testing.T) {
 	rt := newCallerRuntime()
 	now := time.Date(2030, 3, 5, 0, 0, 0, 0, time.UTC)
 	tag := "tag:agent-x"
@@ -124,10 +124,20 @@ func TestAdmitSnapshotsIdentityForRevoke(t *testing.T) {
 			Node: &tailcfg.Node{Tags: []string{tag}, StableID: tailcfg.StableNodeID("n1")},
 		}, now)
 	}
-	_, done, _ := rt.admit(context.Background(), &trackedConn{service: "app", identify: identify})
+	_, done, d := rt.admit(context.Background(), &trackedConn{service: "app", identify: identify})
 	defer done()
-	if calls != 1 {
-		t.Fatalf("identify calls = %d, want one snapshot at admission", calls)
+	if d.Reason != "" || calls != 0 {
+		t.Fatalf("empty policy admit = %+v, identify calls = %d", d, calls)
+	}
+	rt.policy = installedPolicy{blocks: []registry.Block{{
+		ID: "b_need", Kind: registry.BlockKindIsolate, Principal: "tag:other",
+		Scope: registry.BlockScope{Apps: []string{"app"}},
+		Reason: "stop", By: "o", Revision: 5, CreatedAt: now,
+	}}}
+	_, done2, d2 := rt.admit(context.Background(), &trackedConn{service: "app", identify: identify})
+	defer done2()
+	if d2.Reason != "" || calls != 1 {
+		t.Fatalf("isolate-in-force admit = %+v, identify calls = %d, want one", d2, calls)
 	}
 }
 

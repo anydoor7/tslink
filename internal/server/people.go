@@ -55,6 +55,11 @@ func peopleMiddleware(callers *callerRuntime, path string, initial registry.Serv
 			var who *apitype.WhoIsResponse
 			identify := func() bool {
 				if cached, ok := admissionWhois(r.Context()); ok {
+					if cached.UserProfile == nil {
+						accessDeny(r, "people")
+						writeAccessDenial(w, r, accessDenial{Visitor: "whois_failed", App: svc.Name})
+						return false
+					}
 					who = cached
 					return true
 				}

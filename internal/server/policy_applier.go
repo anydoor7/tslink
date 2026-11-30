@@ -77,22 +77,22 @@ func (c *callerRuntime) admit(ctx context.Context, t *trackedConn) (context.Cont
 			return ctx, nil, d
 		}
 		ctx, done := c.conns.register(ctx, t)
-		c.snapshotConnIdentity(ctx, t)
 		c.policyMu.RUnlock()
 		return ctx, done, d
 	}
 }
 
-// snapshotConnIdentity records who admitted a tailnet connection so a later
-// isolate matches the identity at establish time, not a fresh WhoIs after tags
-// change.
-func (c *callerRuntime) snapshotConnIdentity(ctx context.Context, t *trackedConn) {
-	if t.public || t.identify == nil || t.att != nil {
+// trackConnIdentityFromResolver records who admitted a long-lived TCP entry,
+// sharing the node's IdentityResolver cache with its access log.
+func (c *callerRuntime) trackConnIdentityFromResolver(ctx context.Context, resolver *IdentityResolver, remote string) {
+	if resolver == nil {
 		return
 	}
-	if att := t.identify(ctx); att != nil {
-		t.att = att
+	who := resolver.whoIs(ctx, remote)
+	if who == nil || who.Node == nil || who.UserProfile == nil {
+		return
 	}
+	c.trackAttestation(ctx, newAttestation(who, serverNowFn()))
 }
 
 // revokePolicy ends every tracked connection the installed policy no longer

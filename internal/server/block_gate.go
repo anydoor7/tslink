@@ -128,7 +128,7 @@ func newRevocableWriter(ctx context.Context, w http.ResponseWriter) *revocableWr
 	rw.stop = context.AfterFunc(ctx, func() {
 		rw.mu.Lock()
 		defer rw.mu.Unlock()
-		if !rw.finished {
+		if revokedByPolicy(ctx) && !rw.finished {
 			_ = http.NewResponseController(rw.ResponseWriter).SetWriteDeadline(time.Now())
 		}
 	})
@@ -137,7 +137,9 @@ func newRevocableWriter(ctx context.Context, w http.ResponseWriter) *revocableWr
 
 func (rw *revocableWriter) Write(p []byte) (int, error) {
 	if err := context.Cause(rw.ctx); err != nil {
-		return 0, err
+		if revokedByPolicy(rw.ctx) {
+			return 0, err
+		}
 	}
 	return rw.ResponseWriter.Write(p)
 }
@@ -150,4 +152,11 @@ func (rw *revocableWriter) finish() {
 	rw.mu.Lock()
 	rw.finished = true
 	rw.mu.Unlock()
+}
+
+// revokedByPolicy is true only for a policy revocation; route or node teardown
+// still answers with its own error page.
+func revokedByPolicy(ctx context.Context) bool {
+	c, ok := serverCause(ctx)
+	return ok && c.reason != "route_closed" && c.reason != "node_closed"
 }

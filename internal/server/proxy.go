@@ -32,6 +32,9 @@ type ProxyOptions struct {
 	App          string
 	Dialer       UpstreamDialer
 	PreserveHost bool
+	// TrackAttestation records the proxy's shared-cached WhoIs on the admitted
+	// entry so a later isolate matches identity at establish time.
+	TrackAttestation func(context.Context, *apitype.WhoIsResponse)
 	// CanonicalHost reads the receiving node's trusted runtime name. It must
 	// never derive a name from a request, TLS SNI, or registry service name.
 	CanonicalHost func() string
@@ -98,6 +101,9 @@ func NewProxyHandlerWithOptions(target string, identity *IdentityResolver, optio
 				}
 			} else if requestCallerIdentity(r.In.Context()) == nil && (!public || !gated) {
 				whois = identity.whoIs(r.In.Context(), r.In.RemoteAddr)
+				if whois != nil && options.TrackAttestation != nil && whois.Node != nil && whois.UserProfile != nil {
+					options.TrackAttestation(r.In.Context(), whois)
+				}
 			}
 			// The caller gate's attestation, when there is one, is the
 			// request's only identity: never a cached or second lookup.

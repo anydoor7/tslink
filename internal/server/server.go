@@ -31,6 +31,7 @@ import (
 	"github.com/anydoor7/tslink/internal/security"
 	"github.com/anydoor7/tslink/internal/tailapi"
 	"github.com/fsnotify/fsnotify"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg/nodecap"
@@ -2501,9 +2502,10 @@ func (s *Server) startNodeLocked(ctx context.Context, svc registry.Service, prov
 			return fmt.Errorf("local client for %q: %w", svc.Name, err2)
 		}
 		identity = NewStaticIdentityResolver(lc)
+		caller := s.callerRuntime()
 		dialer := UpstreamDialer(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second})
-		if cr := s.callerRuntime(); cr != nil {
-			dialer = cr.guardDialer(dialer)
+		if caller != nil {
+			dialer = caller.guardDialer(dialer)
 		}
 		h, err2 := NewProxyHandlerWithOptions(svc.Target, identity, ProxyOptions{
 			App:          svc.Name,
@@ -2511,6 +2513,11 @@ func (s *Server) startNodeLocked(ctx context.Context, svc registry.Service, prov
 			Dialer:       dialer,
 			CanonicalHost: func() string {
 				return canonicalHostFor(tsnetSrv, runtimeHost)
+			},
+			TrackAttestation: func(ctx context.Context, who *apitype.WhoIsResponse) {
+				if caller != nil {
+					caller.trackAttestation(ctx, newAttestation(who, serverNowFn()))
+				}
 			},
 		})
 		if err2 != nil {

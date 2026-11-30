@@ -83,6 +83,7 @@ func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string
 		}
 		defer done()
 		ctx = admitted
+		opts.policy.trackConnIdentityFromResolver(ctx, opts.identity, remoteAddrString(clientConn))
 		dial = opts.policy.guardDial(tcpDialContext)
 	}
 	clientConn, finish := tcpAccessBegin(ctx, clientConn, name, "")
