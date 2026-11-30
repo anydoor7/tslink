@@ -57,7 +57,7 @@ func policyServiceError(p *Policy, svc Service) error {
 	if p == nil || len(p.UpstreamDenyPorts) == 0 {
 		return nil
 	}
-	port, ok := serviceUpstreamPort(svc)
+	port, ok := ServiceUpstreamPort(svc)
 	if !ok {
 		return nil
 	}
@@ -69,9 +69,9 @@ func policyServiceError(p *Policy, svc Service) error {
 	return nil
 }
 
-// serviceUpstreamPort is the port a proxy or tcp target dials; health probes
+// ServiceUpstreamPort is the port a proxy or tcp target dials; health probes
 // reuse the target, so they are covered too.
-func serviceUpstreamPort(svc Service) (int, bool) {
+func ServiceUpstreamPort(svc Service) (int, bool) {
 	switch svc.Type {
 	case TypeProxy:
 		u, err := url.Parse(svc.Target)

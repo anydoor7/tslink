@@ -15,6 +15,12 @@ type tcpAccessOptions struct {
 	writer   accesslog.Writer
 	identity *IdentityResolver
 	now      func() time.Time
+	// policy is the admission point of every accepted connection and the
+	// guard of its upstream dial; provide makes the fresh WhoIs an isolate
+	// needs; port is the upstream port the deny list decides.
+	policy  *callerRuntime
+	provide func() (*LocalClient, error)
+	port    int
 }
 
 var tcpAccessSequence atomic.Uint64

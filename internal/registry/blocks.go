@@ -3,6 +3,7 @@ package registry
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/anydoor7/tslink/internal/callerpolicy"
@@ -115,4 +116,51 @@ func validateBlockScope(s BlockScope) error {
 		}
 	}
 	return nil
+}
+
+// Active reports whether b is in force at now, the daemon's clock highwater.
+func (b Block) Active(now time.Time) bool {
+	return !b.Expired && (b.ExpiresAt == nil || now.Before(*b.ExpiresAt))
+}
+
+// Covers reports whether b's scope includes app.
+func (b Block) Covers(app string) bool {
+	return b.Scope.All || slices.Contains(b.Scope.Apps, app)
+}
+
+// BlockDecision is what the blocks in force say about one caller of an app.
+type BlockDecision struct {
+	// Reason is callerpolicy.ReasonFrozen or ReasonIsolated, or "" to admit.
+	Reason string
+	// Block is the id of the deciding block.
+	Block string
+	// NeedIdentity is set when an isolate covers the app and the caller's
+	// identity is unknown: the caller is admitted only once a fresh WhoIs
+	// shows no isolate names it.
+	NeedIdentity bool
+}
+
+// DecideBlocks applies the blocks in force at now to a caller of app. caller
+// is nil when no WhoIs was made; public marks a Funnel visitor, who has no
+// tailnet identity and so is never isolated, only frozen.
+func DecideBlocks(blocks []Block, app string, caller *callerpolicy.Caller, public bool, now time.Time) BlockDecision {
+	var d BlockDecision
+	for _, b := range blocks {
+		if !b.Covers(app) || !b.Active(now) {
+			continue
+		}
+		switch {
+		case b.Kind == BlockKindFreeze:
+			return BlockDecision{Reason: callerpolicy.ReasonFrozen, Block: b.ID}
+		case public:
+		case caller == nil:
+			d.NeedIdentity = true
+		case d.Reason == "" && caller.Named(b.Principal):
+			d.Reason, d.Block = callerpolicy.ReasonIsolated, b.ID
+		}
+	}
+	if d.Reason != "" {
+		d.NeedIdentity = false
+	}
+	return d
 }

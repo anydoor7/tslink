@@ -63,12 +63,34 @@ func requestCallerIdentity(ctx context.Context) *callerIdentity {
 }
 
 // callerRuntime is the daemon-wide caller-policy state: one limiter table
-// set and one connection tracker, shared by a service's own node and its
-// gateway route so neither entry path doubles a quota.
+// set, one connection tracker and one installed registry-wide policy
+// (blocks, deny list), shared by a service's own node and its gateway route
+// so neither entry path doubles a quota or misses a block.
 type callerRuntime struct {
-	limiter *callerpolicy.Limiter
-	conns   *connTracker
-	clock   clockHighwater
+	limiter  *callerpolicy.Limiter
+	conns    *connTracker
+	clock    clockHighwater
+	upstream upstreamConns
+
+	// policyMu orders admission against installation: every admission
+	// point decides and registers under the read lock, the applier installs
+	// under the write lock (policy_applier.go).
+	policyMu sync.RWMutex
+	policy   installedPolicy
+	// applyMu makes the applier serial.
+	applyMu sync.Mutex
+
+	confirmMu     sync.Mutex
+	confirmTarget *registry.Registry
+	outstanding   []<-chan struct{}
+	applied       uint64
+	pending       uint64
+	confirmKick   chan struct{}
+	// publish writes runtime.json after applied or pending changes.
+	publish func()
+	// appliedRevisionFn is registry.AppliedPolicyRevision.
+	appliedRevisionFn func(string, *registry.Registry) (uint64, bool, error)
+
 	// expire writes the durable expired latch (registry.TryExpireCallerRules).
 	expire func(path string, now time.Time) (bool, error)
 
@@ -82,7 +104,8 @@ type callerRuntime struct {
 }
 
 func newCallerRuntime() *callerRuntime {
-	return &callerRuntime{limiter: callerpolicy.NewLimiter(), conns: newConnTracker(), expire: registry.TryExpireCallerRules}
+	return &callerRuntime{limiter: callerpolicy.NewLimiter(), conns: newConnTracker(), expire: registry.TryExpireCallerRules,
+		confirmKick: make(chan struct{}, 1), appliedRevisionFn: registry.AppliedPolicyRevision}
 }
 
 // callerRequest is the part of r a caller rule constrains.
@@ -152,7 +175,7 @@ func (c *callerRuntime) gate(w http.ResponseWriter, r *http.Request, in callerGa
 	svc := in.svc
 	att := newAttestation(in.who, in.now)
 	id := &callerIdentity{att: att, kind: accesslog.CallerKindPerson, requestID: rand.Text()}
-	tracked := &trackedConn{service: app, att: att, req: callerRequest(r)}
+	tracked := &trackedConn{service: app, att: att, req: callerRequest(r), gated: true}
 	if callerpolicy.IsMachine(servicePolicy(svc), att.caller()) {
 		id.kind, tracked.machine = accesslog.CallerKindMachine, true
 	}
@@ -195,7 +218,16 @@ func (c *callerRuntime) gate(w http.ResponseWriter, r *http.Request, in callerGa
 		tracked.slot = slot
 		id.rule = callerpolicy.RuleOrdinal(verdict.Rule)
 	}
-	ctx, done := c.conns.register(r.Context(), tracked)
+	ctx, done := r.Context(), func() {}
+	if entry := trackedFromContext(ctx); entry != nil {
+		// The admission point registered this request; the gate adds what
+		// it decided, and the entry's unregister returns the slot.
+		c.conns.attach(entry, func(e *trackedConn) {
+			e.att, e.machine, e.req, e.slot, e.gated = tracked.att, tracked.machine, tracked.req, tracked.slot, true
+		})
+	} else {
+		ctx, done = c.conns.register(ctx, tracked)
+	}
 	ctx = context.WithValue(ctx, callerIdentityKey{}, id)
 	return callerGateResult{r: r.WithContext(ctx), done: done, machine: tracked.machine}, true
 }
@@ -227,34 +259,39 @@ func servicePolicy(svc registry.Service) callerpolicy.ServicePolicy {
 	return callerpolicy.ServicePolicy{Callers: svc.Callers, Mode: svc.CallerMode, MachineNodes: svc.MachineNodes}
 }
 
-// revokeService ends the tracked requests of svc that its current policy no
-// longer admits at now. Each is classified again: a person whose node a rule
+// revokeCallerRules ends the tracked requests of rules-mode services that
+// their current caller policy no longer admits at effective. Each is classified again: a person whose node a rule
 // or machine_nodes has since named is now a machine and must pass a rule. A
 // service out of rules mode keeps them: only an owner's acknowledged widening
 // gets there, and entering rules mode restarts the node and its route.
-func (c *callerRuntime) revokeService(svc registry.Service, now time.Time) int {
-	if svc.CallerMode != callerpolicy.CallerModeRules {
-		return 0
+//
+// An entry the caller gate has not decided yet is left to the gate, which
+// reads the current registry itself.
+func (c *callerRuntime) revokeCallerRules(reg *registry.Registry, effective time.Time) []<-chan struct{} {
+	rules := map[string]registry.Service{}
+	for _, svc := range reg.Services {
+		if svc.CallerMode == callerpolicy.CallerModeRules {
+			rules[svc.Name] = svc
+		}
 	}
-	effective := c.clock.observe(now)
-	policy := servicePolicy(svc)
-	return c.conns.revoke(svc.Name, func(t *trackedConn) string {
-		if !callerpolicy.IsMachine(policy, t.att.caller()) {
+	if len(rules) == 0 {
+		return nil
+	}
+	return c.conns.revoke(func(t trackedConn) string {
+		svc, ok := rules[t.service]
+		if !ok || !t.gated || !callerpolicy.IsMachine(servicePolicy(svc), t.att.caller()) {
 			return ""
 		}
 		return callerpolicy.Evaluate(svc.Callers, t.att.caller(), t.req, effective).Reason
 	})
 }
 
-// apply decides every tracked request against reg and arms the timer for
-// the next rule deadline. The daemon calls it after each registry load and
-// when a deadline passes.
-func (c *callerRuntime) apply(reg *registry.Registry, now time.Time) {
-	// A removed service's node or route is closing; its requests end with it.
+// armNextDeadline arms the timer for the next caller rule deadline of reg.
+// A removed service's node or route is closing; its requests end with it.
+func (c *callerRuntime) armNextDeadline(reg *registry.Registry, now time.Time) {
 	var next *time.Time
 	effective := c.clock.observe(now)
 	for _, svc := range reg.Services {
-		c.revokeService(svc, now)
 		if svc.CallerMode != callerpolicy.CallerModeRules {
 			continue
 		}
@@ -315,7 +352,7 @@ func (c *callerRuntime) deadlinePassed() {
 		slog.Warn("caller rule deadline check could not read the registry; retrying on the next tick", "error", err)
 		return
 	}
-	c.apply(reg, now)
+	c.applyPolicy(reg, now)
 	if _, err := c.expire(path, c.clock.observe(now)); err != nil {
 		// Enforcement does not wait for the latch: deadlines are decided
 		// from the clock, and the next request that needs the latch writes it.
@@ -335,6 +372,7 @@ func (c *callerRuntime) start(ctx context.Context, dir, registryPath string) <-c
 		return reg, err
 	}
 	c.mu.Unlock()
+	go c.confirmLoop(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

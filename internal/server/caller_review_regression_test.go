@@ -67,7 +67,7 @@ func TestCallerRevocationReclassifiesPersonStreamOfNodeLaterNamed(t *testing.T) 
 		callerpolicy.Rule{Principal: "tag:other", Methods: []string{"GET"}},
 		callerpolicy.Rule{Principal: "node:nOWNER", Methods: []string{"GET"}, PathPrefixes: []string{"/status"}},
 	)
-	f.rt.apply(f.load(), callerT0)
+	f.rt.applyPolicy(f.load(), callerT0)
 	resp, err := http.Get(base + "/events")
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestCallerDeadlineTimerQuietWhileClockBehindHighwater(t *testing.T) {
 	back := hw.Add(-time.Hour)
 	serverNowFn = func() time.Time { return back.Add(time.Since(hw)) }
 	t.Cleanup(func() { rt.arm(nil, time.Time{}); serverNowFn = old })
-	rt.apply(reg, serverNowFn())
+	rt.applyPolicy(reg, serverNowFn())
 	time.Sleep(500 * time.Millisecond)
 	n := loads.Load()
 	t.Logf("deadlinePassed registry loads in 500ms with clock 1h behind highwater and deadline highwater+2ms: %d", n)

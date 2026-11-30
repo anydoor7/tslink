@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,16 +17,16 @@ import (
 )
 
 // A capability is advertised only by the change that completes its
-// enforcement; every advertised name must be a defined one. This build
-// enforces caller rules and nothing else.
+// enforcement; every advertised name must be a defined one.
 func TestAdvertisedCapabilitiesOnlyNameDefinedCapabilities(t *testing.T) {
+	want := []string{callerpolicy.CapabilityCallers, callerpolicy.CapabilityBlocks, callerpolicy.CapabilityUpstreamDeny}
 	for _, name := range advertisedCapabilities() {
 		if !callerpolicy.KnownCapability(name) {
 			t.Fatalf("advertised capability %q is not defined by callerpolicy", name)
 		}
 	}
-	if got := advertisedCapabilities(); len(got) != 1 || got[0] != callerpolicy.CapabilityCallers {
-		t.Fatalf("advertisedCapabilities() = %v; this build enforces callers only", got)
+	if got := advertisedCapabilities(); !slices.Equal(got, want) {
+		t.Fatalf("advertisedCapabilities() = %v, want %v", got, want)
 	}
 }
 
@@ -58,9 +59,6 @@ func TestRuntimeSnapshotPublishesDaemonInstanceAndCapabilities(t *testing.T) {
 	}
 	if len(snapshot.Capabilities) != len(advertisedCapabilities()) {
 		t.Fatalf("capabilities = %v, want %v", snapshot.Capabilities, advertisedCapabilities())
-	}
-	if snapshot.PolicyAppliedRevision != 0 || snapshot.PolicyClosePending != 0 {
-		t.Fatalf("a daemon without a policy applier published applied revisions: %+v", snapshot)
 	}
 }
 
@@ -113,8 +111,8 @@ func TestSyncNodes_NewerRegistrySchemaClosesOnlyFunnel(t *testing.T) {
 }
 
 // A build that reads schema 4 refuses a registry needing enforcement it does
-// not have -- blocks, here -- at startup and on reload instead of serving it
-// as if the field were absent.
+// not have -- route pools, here -- at startup and on reload instead of
+// serving it as if the field were absent.
 func TestSyncNodes_UnenforcedPolicyFailsClosed(t *testing.T) {
 	testenv.SetHome(t, t.TempDir())
 	if err := config.EnsureDir(); err != nil {
@@ -127,18 +125,18 @@ func TestSyncNodes_UnenforcedPolicyFailsClosed(t *testing.T) {
 	}
 	publicListener := &fakeListener{}
 	s.nodes["public-app"] = &ServiceNode{service: registry.Service{Name: "public-app", Type: registry.TypeProxy, Funnel: true}, funnelListenerActive: true, listener: publicListener, cancel: func() {}}
-	rules := `{"schema_version":4,"services":[{"name":"docs","type":"proxy","target":"http://127.0.0.1:1","created_at":"2030-01-01T00:00:00Z"}],"policy":{"policy_revision":1},"blocks":[` + testBlockJSON + `]}`
+	rules := `{"schema_version":4,"services":[{"name":"docs","type":"proxy","target":"http://127.0.0.1:1","created_at":"2030-01-01T00:00:00Z"}],"policy":{"policy_revision":1},"portal":{"enabled":true,"hostname":"door","owner":"o@example.com","gateway":{"enabled":true,"ports":{"from":8443,"to":8499},"pools":[{"name":"p","generation":1,"ports":{"from":9000,"to":9009},"targets":["local:7000"],"max_leases":1,"max_leases_per_lessee":1,"max_ttl":"1h","default_ttl":"1h"}]}}}`
 	if err := os.WriteFile(regPath, []byte(rules), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	oldSettle := registrySettleDelay
 	registrySettleDelay = time.Millisecond
 	t.Cleanup(func() { registrySettleDelay = oldSettle })
-	if err := s.syncNodes(context.Background()); err == nil || !strings.Contains(err.Error(), "blocks") {
-		t.Fatalf("syncNodes() = %v, want refusal naming the blocks capability", err)
+	if err := s.syncNodes(context.Background()); err == nil || !strings.Contains(err.Error(), "pools") {
+		t.Fatalf("syncNodes() = %v, want refusal naming the pools capability", err)
 	}
 	if s.nodeRunning("docs") {
-		t.Fatal("a service under an unenforced block was started")
+		t.Fatal("a service needing unenforced pools was started")
 	}
 	if !publicListener.closed.Load() {
 		t.Fatal("the Funnel listener survived an unenforceable registry")
@@ -148,5 +146,3 @@ func TestSyncNodes_UnenforcedPolicyFailsClosed(t *testing.T) {
 	}
 	s.closeAllNodes()
 }
-
-const testBlockJSON = `{"id":"b_01J0000000000000000000000A","kind":"isolate","principal":"tag:agent-x","scope":{"apps":["docs"]},"reason":"runaway loop","by":"owner@example.com","revision":1,"created_at":"2030-01-01T00:00:00Z"}`

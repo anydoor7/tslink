@@ -66,6 +66,7 @@ func peopleMiddleware(callers *callerRuntime, path string, initial registry.Serv
 					writeAccessDenial(w, r, accessDenial{Visitor: "whois_failed", App: svc.Name})
 					return false
 				}
+				callers.trackAttestation(r.Context(), newAttestation(who, now()))
 				return true
 			}
 			if svc.CallerMode == callerpolicy.CallerModeRules {

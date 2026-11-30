@@ -527,7 +527,7 @@ func TestCallerRuleExpiryEndsOnlyStreamsItAloneAdmitted(t *testing.T) {
 	if n := f.rt.conns.active("docs"); n != 2 {
 		t.Fatalf("tracked streams = %d, want 2", n)
 	}
-	f.rt.apply(f.load(), deadline.Add(time.Second))
+	f.rt.applyPolicy(f.load(), deadline.Add(time.Second))
 	ended := make(chan error, 1)
 	go func() {
 		for {
@@ -568,7 +568,7 @@ func TestCallerDeadlineTimerFiresWithoutARequest(t *testing.T) {
 	// Stop the tick, which persists into the test's temp dir, before the
 	// dir is removed.
 	defer func() { cancel(); <-stopped }()
-	f.rt.apply(f.load(), realNow)
+	f.rt.applyPolicy(f.load(), realNow)
 	base := serveFixture(t, f)
 	f.who.set("tagged-devices", "nTEMP", "temp", "tag:temp")
 	resp, err := http.Get(base + "/events")
@@ -668,13 +668,13 @@ func TestCallerRuleChangeKeepsUpgradedConnectionStillAdmitted(t *testing.T) {
 	if !routeServiceEqual(before, after) {
 		t.Fatal("a caller rule change rebuilds the gateway route")
 	}
-	f.rt.apply(f.load(), callerT0)
+	f.rt.applyPolicy(f.load(), callerT0)
 	if err := roundTrip(conn, rd, "still here"); err != nil {
 		t.Fatalf("upgraded connection cut by an unrelated rule change: %v", err)
 	}
 	// Replacing the rule so it no longer admits upgrades ends the connection.
 	f.setRules(callerpolicy.Rule{Principal: "tag:term", Methods: []string{"GET"}, PathPrefixes: []string{"/ws"}})
-	f.rt.apply(f.load(), callerT0)
+	f.rt.applyPolicy(f.load(), callerT0)
 	if err := roundTrip(conn, rd, "gone"); err == nil {
 		t.Fatal("upgraded connection survived losing its rule")
 	}

@@ -166,7 +166,7 @@ func TestGatewayRealTSNetRoundTrip(t *testing.T) {
 	}
 	for _, svc := range reg.Services {
 		authority := net.JoinHostPort("gateway.tailnet.ts.net", strconv.Itoa(svc.PortalRoute.Port))
-		gate := &gatewayGate{path: path, svc: svc, lc: lc, now: time.Now, authority: authority, expire: registry.TryExpirePeople}
+		gate := &gatewayGate{path: path, svc: svc, lc: lc, now: time.Now, authority: authority, expire: registry.TryExpirePeople, callers: newCallerRuntime()}
 		var dialer UpstreamDialer = &net.Dialer{}
 		if svc.Upstream == "tailnet" {
 			d := &gatewayRemoteUpstream{node: gateway.s, lc: lc, target: svc.Target}

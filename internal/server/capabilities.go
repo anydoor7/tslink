@@ -19,8 +19,11 @@ import (
 // callers: the caller gate on both entry paths, the limiter, connection
 // tracking with deadline revocation and the clock highwater are constructed
 // with the Server and loaded in Run before the first registry is applied.
+// blocks and upstream_deny: block/freeze enforcement, the policy applier,
+// conn_track on every entry path and guarded upstream dials are wired before
+// the first snapshot.
 func advertisedCapabilities() []string {
-	return []string{callerpolicy.CapabilityCallers}
+	return []string{callerpolicy.CapabilityCallers, callerpolicy.CapabilityBlocks, callerpolicy.CapabilityUpstreamDeny}
 }
 
 // currentDaemonInstanceID never blocks startup: without it the CLI cannot

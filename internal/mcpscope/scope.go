@@ -196,13 +196,13 @@ func (s Scope) ToolAllowed(tool string) bool {
 		return true
 	}
 	switch tool {
-	case "list", "status", "url", "health", "doctor", "access_explain", "access_log", "access_summary", "tags_list", "people_list", "recipe_list", "template_list", "callers_list":
+	case "list", "status", "url", "health", "doctor", "access_explain", "access_log", "access_summary", "tags_list", "people_list", "recipe_list", "template_list", "callers_list", "blocks_list":
 		return s.Role == "viewer" || s.Role == "app-operator" || s.Role == "people-manager"
 	case "people_grant", "people_revoke", "extend":
 		return s.Role == "app-operator" || s.Role == "people-manager"
 	case "requests_list", "requests_approve", "requests_deny":
 		return s.Role == "people-manager"
-	case "app_restart", "callers_clear":
+	case "app_restart", "callers_clear", "isolate", "freeze":
 		return s.Role == "app-operator"
 	}
 	return false

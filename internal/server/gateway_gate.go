@@ -350,6 +350,22 @@ func (g *gatewayGate) handler(next http.Handler) http.Handler {
 			return
 		}
 		accessAttest(r, who, nil)
+		// The route's admission point: blocks and the deny list decide, and
+		// the request is registered, before any other check.
+		if g.callers == nil {
+			deny("registry_unavailable", false)
+			return
+		}
+		entry := &trackedConn{service: g.svc.Name, port: serviceUpstreamPort(g.svc), att: newAttestation(who, g.now())}
+		ctx, done, blocked := g.callers.admit(r.Context(), entry)
+		if blocked.Reason != "" {
+			policyDenial(w, r, blocked.Reason)
+			return
+		}
+		defer done()
+		rw := newRevocableWriter(ctx, w)
+		defer rw.finish()
+		w, r = rw, r.WithContext(ctx)
 		reg, err := g.registry()
 		if err != nil {
 			deny("registry_unavailable", false)
@@ -388,10 +404,6 @@ func (g *gatewayGate) handler(next http.Handler) http.Handler {
 		}
 		machine := false
 		if current.CallerMode == callerpolicy.CallerModeRules {
-			if g.callers == nil {
-				deny("registry_unavailable", false)
-				return
-			}
 			result, ok := g.callers.gate(w, r, callerGateInput{path: g.path, svc: *current, who: who, now: now, reread: func() (registry.Service, bool) {
 				reg, err := g.registry()
 				if err != nil {

@@ -242,7 +242,12 @@ func (s *Server) startGatewayRoute(run *portalRun, r *gatewayRouteRun) {
 		fail("route_listener_failed")
 		return
 	}
-	var dialer UpstreamDialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	base := UpstreamDialer(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second})
+	cr := s.callerRuntime()
+	dialer := base
+	if cr != nil {
+		dialer = cr.guardDialer(base)
+	}
 	var remote *gatewayRemoteUpstream
 	if svc.Upstream == "tailnet" {
 		remote = s.remoteGatewayUpstream(run, svc)
@@ -251,6 +256,9 @@ func (s *Server) startGatewayRoute(run *portalRun, r *gatewayRouteRun) {
 			return
 		}
 		dialer = remote
+		if cr != nil {
+			dialer = cr.guardDialer(remote)
+		}
 	}
 	run.routesMu.Lock()
 	r.dialer, r.remote = dialer, remote

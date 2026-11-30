@@ -68,6 +68,23 @@ func serveTCP(ctx context.Context, ln net.Listener, target, name string) {
 
 func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string) {
 	enableTCPKeepAlive(clientConn)
+	dial := tcpDialContext
+	if opts, _ := ctx.Value(tcpAccessKey{}).(*tcpAccessOptions); opts != nil && opts.policy != nil {
+		// The admission point: blocks and the deny list decide and the
+		// connection is registered before the backend is dialed; revoking
+		// it cancels ctx, which closes both ends below.
+		entry := &trackedConn{service: name, port: opts.port, identify: whoisIdentify(opts.provide, remoteAddrString(clientConn))}
+		admitted, done, d := opts.policy.admit(ctx, entry)
+		if d.Reason != "" {
+			_, finish := tcpAccessBegin(ctx, clientConn, name, d.Reason)
+			_ = clientConn.Close()
+			finish()
+			return
+		}
+		defer done()
+		ctx = admitted
+		dial = opts.policy.guardDial(tcpDialContext)
+	}
 	clientConn, finish := tcpAccessBegin(ctx, clientConn, name, "")
 	defer finish()
 	defer clientConn.Close()
@@ -75,7 +92,7 @@ func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string
 	dialCtx, cancel := context.WithTimeout(ctx, tcpBackendDialTimeout)
 	defer cancel()
 
-	backendConn, err := tcpDialContext(dialCtx, "tcp", target)
+	backendConn, err := dial(dialCtx, "tcp", target)
 	if err != nil {
 		slog.Error("tcp dial backend", "name", name, "target", target, "error", err)
 		return

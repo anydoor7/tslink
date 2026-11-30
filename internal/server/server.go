@@ -532,7 +532,14 @@ func New(authKey, controlURL string) (*Server, error) {
 // callerRuntime returns the daemon-wide caller-policy runtime, created on
 // first use so every entry path of every service shares one.
 func (s *Server) callerRuntime() *callerRuntime {
-	s.callersOnce.Do(func() { s.callers = newCallerRuntime() })
+	s.callersOnce.Do(func() {
+		s.callers = newCallerRuntime()
+		s.callers.publish = func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.writeRuntimeSnapshotLocked(s.lastRegistryFingerprint, s.lastSnapshotComplete)
+		}
+	})
 	return s.callers
 }
 
@@ -963,9 +970,10 @@ func (s *Server) syncNodesAtGeneration(ctx context.Context, startup bool, genera
 		s.failClosedGlobalRegistryError(generation, err)
 		return outcome, err
 	}
-	// Caller rules apply per request without restarting a node; tracked
-	// requests the new rules no longer admit end here.
-	s.callerRuntime().apply(reg, serverNowFn())
+	// Caller rules, blocks and the deny list apply without restarting a
+	// node: the policy is installed before any listener of this load starts,
+	// and tracked connections it no longer admits end here.
+	s.callerRuntime().applyPolicy(reg, serverNowFn())
 	registryFingerprint, err := runtimesnapshot.RegistryFingerprint(reg, registryIssues)
 	if err != nil {
 		return outcome, fmt.Errorf("runtime snapshot registry fingerprint: %w", err)
@@ -2141,6 +2149,7 @@ func (s *Server) writeRuntimeSnapshotLocked(registryFingerprint string, complete
 	snapshot.Alerts = s.alerts
 	snapshot.DaemonInstanceID = s.daemonInstanceID
 	snapshot.Capabilities = advertisedCapabilities()
+	snapshot.PolicyAppliedRevision, snapshot.PolicyClosePending = s.callerRuntime().appliedRevisions()
 	if writer, ok := s.accessWriter.(interface{ Health() accesslog.Health }); ok {
 		h := writer.Health()
 		snapshot.AccessLog = &h
@@ -2455,7 +2464,7 @@ func (s *Server) startNodeLocked(ctx context.Context, svc registry.Service, prov
 		// every later write of serveTCPFn -- and tests swap that seam (and restore
 		// it from t.Cleanup) between test functions.
 		serveTCP := serveTCPFn
-		tcpAccess := &tcpAccessOptions{writer: s.accessWriter, identity: NewIdentityResolver(tsnetSrv.LocalClient), now: serverNowFn}
+		tcpAccess := &tcpAccessOptions{writer: s.accessWriter, identity: NewIdentityResolver(tsnetSrv.LocalClient), now: serverNowFn, policy: s.callerRuntime(), provide: tsnetSrv.LocalClient, port: serviceUpstreamPort(svc)}
 		tcpDone := make(chan struct{})
 		node.tcpDone = tcpDone
 		go func() {
@@ -2492,9 +2501,14 @@ func (s *Server) startNodeLocked(ctx context.Context, svc registry.Service, prov
 			return fmt.Errorf("local client for %q: %w", svc.Name, err2)
 		}
 		identity = NewStaticIdentityResolver(lc)
+		dialer := UpstreamDialer(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second})
+		if cr := s.callerRuntime(); cr != nil {
+			dialer = cr.guardDialer(dialer)
+		}
 		h, err2 := NewProxyHandlerWithOptions(svc.Target, identity, ProxyOptions{
 			App:          svc.Name,
 			PreserveHost: svc.PreserveHost,
+			Dialer:       dialer,
 			CanonicalHost: func() string {
 				return canonicalHostFor(tsnetSrv, runtimeHost)
 			},
@@ -2597,6 +2611,8 @@ func (s *Server) startNodeLocked(ctx context.Context, svc registry.Service, prov
 	} else {
 		handler = limitedPrivate
 	}
+	// Blocks and the deny list are decided first, for Funnel visitors too.
+	handler = s.callerRuntime().policyAdmission(svc, tsnetSrv.LocalClient, handler)
 	handler = AccessEventMiddleware(svc, s.accessOptions, s.accessWriter, identity, serverNowFn, handler)
 
 	var ln net.Listener

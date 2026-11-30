@@ -735,6 +735,10 @@ type mcpActions struct {
 	callersList       func(callersListArguments) (any, error)
 	callersSet        func(context.Context, callersSetArguments) (any, error)
 	callersClear      func(context.Context, string) (any, error)
+	blocksList        func(blocksListArguments) (any, error)
+	isolate           func(context.Context, isolateArguments) (any, error)
+	freeze            func(context.Context, freezeArguments) (any, error)
+	unblock           func(context.Context, unblockArguments) (any, error)
 	guest             func(context.Context, string, guestArguments) (any, error)
 	peopleChange      func(context.Context, peopleArguments, bool) (any, error)
 	peopleList        func() (any, error)
@@ -987,6 +991,18 @@ func defaultMCPActions(paths sharePaths, errOut io.Writer) mcpActions {
 		},
 		callersClear: func(ctx context.Context, app string) (any, error) {
 			return clearCallersContext(ctx, paths.Registry, app)
+		},
+		blocksList: func(args blocksListArguments) (any, error) {
+			return listBlocks(paths.Registry, args)
+		},
+		isolate: func(ctx context.Context, args isolateArguments) (any, error) {
+			return isolateContext(ctx, paths.Registry, args)
+		},
+		freeze: func(ctx context.Context, args freezeArguments) (any, error) {
+			return freezeContext(ctx, paths.Registry, args)
+		},
+		unblock: func(ctx context.Context, args unblockArguments) (any, error) {
+			return unblockContext(ctx, paths.Registry, args)
 		},
 		appRestart: func(ctx context.Context, app string) (any, error) {
 			session, _ := mcpscope.FromContext(ctx)
@@ -1887,6 +1903,33 @@ func executeMCPTool(ctx context.Context, actions mcpActions, name string, argume
 			return refusal, nil
 		}
 		data, err = actions.callersClear(ctx, args.App)
+	case "blocks_list":
+		var args blocksListArguments
+		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args)); refusal != nil {
+			return refusal, nil
+		}
+		if session, ok := mcpscope.FromContext(ctx); ok && session.Scope.Role != "owner" {
+			args.Apps = append([]string{}, session.Scope.Apps...)
+		}
+		data, err = actions.blocksList(args)
+	case "isolate":
+		var args isolateArguments
+		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args), mcpRequiredArgument{"principal", args.Principal}, mcpRequiredArgument{"reason", args.Reason}); refusal != nil {
+			return refusal, nil
+		}
+		data, err = actions.isolate(ctx, args)
+	case "freeze":
+		var args freezeArguments
+		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args), mcpRequiredArgument{"reason", args.Reason}); refusal != nil {
+			return refusal, nil
+		}
+		data, err = actions.freeze(ctx, args)
+	case "unblock":
+		var args unblockArguments
+		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args), mcpRequiredArgument{"id", args.ID}); refusal != nil {
+			return refusal, nil
+		}
+		data, err = actions.unblock(ctx, args)
 	case "mcp_audit":
 		var args struct{}
 		if refusal := mcpArgumentsRefusal(name, decodeMCPArguments(arguments, &args)); refusal != nil {

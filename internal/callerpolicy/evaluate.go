@@ -18,7 +18,7 @@ type Caller struct {
 	Tags   []string
 }
 
-func (c Caller) named(principal string) bool {
+func (c Caller) Named(principal string) bool {
 	if strings.HasPrefix(principal, NodePrefix) {
 		return c.NodeID != "" && principal[len(NodePrefix):] == c.NodeID
 	}
@@ -59,7 +59,7 @@ func IsMachine(p ServicePolicy, c Caller) bool {
 // Names reports whether any rule, expired or not, names the caller.
 func Names(rules []Rule, c Caller) bool {
 	for _, rule := range rules {
-		if c.named(rule.Principal) {
+		if c.Named(rule.Principal) {
 			return true
 		}
 	}
@@ -113,7 +113,7 @@ func Evaluate(rules []Rule, c Caller, req Request, now time.Time) Verdict {
 	v := Verdict{Rule: -1}
 	named, live, best := 0, 0, -1
 	for i, rule := range rules {
-		if !c.named(rule.Principal) {
+		if !c.Named(rule.Principal) {
 			continue
 		}
 		named++

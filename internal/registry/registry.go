@@ -1561,23 +1561,9 @@ func save(path string, reg *Registry) error {
 	if reg.Services == nil {
 		reg.Services = []Service{}
 	}
-	reg.SchemaVersion = LegacyRegistrySchemaVersion
-	if len(reg.People) > 0 || reg.Portal != nil || len(reg.Guests) > 0 || len(reg.Requests) > 0 {
-		reg.SchemaVersion = PeopleRegistrySchemaVersion
-	}
-	for _, svc := range reg.Services {
-		if svc.PeopleScoped || svc.Requestable {
-			reg.SchemaVersion = PeopleRegistrySchemaVersion
-		}
-	}
+	reg.SchemaVersion = minimumSchemaVersion(reg)
 
 	pending := snapshotGuestUsage(path)
-	if hasGatewayFields(reg) {
-		reg.SchemaVersion = GatewayRegistrySchemaVersion
-	}
-	if hasAgentFields(reg) {
-		reg.SchemaVersion = AgentRegistrySchemaVersion
-	}
 	originalGuests := append([]GuestGrant(nil), reg.Guests...)
 	for i := range reg.Guests {
 		applyGuestUsage(&reg.Guests[i], pending[reg.Guests[i].ID])
@@ -1606,6 +1592,26 @@ func save(path string, reg *Registry) error {
 		reg.Guests = originalGuests
 	}
 	return err
+}
+
+// minimumSchemaVersion is the lowest schema_version that represents reg:
+// each version is written only when a field needing it is present, so a
+// registry cleared of newer fields falls back to what older readers accept.
+func minimumSchemaVersion(reg *Registry) int {
+	switch {
+	case hasAgentFields(reg):
+		return AgentRegistrySchemaVersion
+	case hasGatewayFields(reg):
+		return GatewayRegistrySchemaVersion
+	case len(reg.People) > 0 || reg.Portal != nil || len(reg.Guests) > 0 || len(reg.Requests) > 0:
+		return PeopleRegistrySchemaVersion
+	}
+	for _, svc := range reg.Services {
+		if svc.PeopleScoped || svc.Requestable {
+			return PeopleRegistrySchemaVersion
+		}
+	}
+	return LegacyRegistrySchemaVersion
 }
 
 func Add(path string, svc Service) (created bool, err error) {
@@ -1979,6 +1985,7 @@ func RemoveAndReturnWithinAuthorizedContext(ctx context.Context, path, name stri
 				}
 				reg.Services = remaining
 				removeAppGrants(reg, name)
+				removeAppBlocks(reg, name)
 				revoked = revokeAppGuests(reg, name)
 				if err := save(path, reg); err != nil {
 					revoked = nil
@@ -2105,6 +2112,7 @@ func RemoveIfUnchangedContext(ctx context.Context, path string, expected Service
 			}
 			reg.Services = append(reg.Services[:i], reg.Services[i+1:]...)
 			removeAppGrants(reg, expected.Name)
+			removeAppBlocks(reg, expected.Name)
 			revoked = revokeAppGuests(reg, expected.Name)
 			if err := save(path, reg); err != nil {
 				revoked = nil
