@@ -23,6 +23,9 @@ type CallersChange struct {
 	// already name that tag.
 	Migrated []string
 	Dropped  []string
+	// ModeChanged reports entering or leaving rules mode, which restarts the
+	// app's node; rule edits within rules mode restart nothing.
+	ModeChanged bool
 }
 
 // mutateCallers runs one caller-policy change of app in a registry
@@ -55,6 +58,7 @@ func mutateCallers(ctx context.Context, path, app string, authorize func(*Regist
 			if err := ValidateService(svc); err != nil {
 				return err
 			}
+			out.ModeChanged = svc.CallerMode != reg.Services[i].CallerMode
 			reg.Services[i] = svc
 			out.Changed = true
 			return save(path, reg)

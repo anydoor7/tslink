@@ -147,7 +147,10 @@ func writeCallers(ctx context.Context, regPath, app, action string, write func(a
 		return result, nil
 	}
 	if result.DaemonRunning {
-		result.Message = fmt.Sprintf("Saved. The running daemon applies %s's caller policy to its next request without restarting the app's node; open connections the policy no longer admits are closed.", app)
+		result.Message = fmt.Sprintf("Saved. The running daemon applies %s's caller rules to its next request without restarting the app's node; open connections the rules no longer admit are closed.", app)
+		if change.ModeChanged {
+			result.Message = fmt.Sprintf("Saved. %s entered or left caller-rules mode, so its node restarts now: every open connection ends and the app is briefly unreachable. Later rule edits apply without a restart.", app)
+		}
 	} else {
 		result.Message = fmt.Sprintf("Saved. TSLink is not running; %s's caller policy applies when the daemon starts (tslink install or tslink serve).", app)
 	}
@@ -155,7 +158,9 @@ func writeCallers(ctx context.Context, regPath, app, action string, write func(a
 		result.Message += " Migrated legacy allowed_users tag entries into full-access rules: " + strings.Join(change.Migrated, ", ") + "."
 	}
 	if len(change.Migrated)+len(change.Dropped) > 0 && result.DaemonRunning {
-		result.Message += " allowed_users changed too, so this time the app's node restarts and its open connections end."
+		if !change.ModeChanged {
+			result.Message += " allowed_users changed too, so this time the app's node restarts and its open connections end."
+		}
 	}
 	var sub string
 	if subject != nil {
@@ -353,7 +358,7 @@ func init() {
 		Long: "Manage an app's caller rules. Machine callers (tagged nodes, and nodes a rule or machine_nodes names) are decided only by caller rules: " +
 			"one unexpired rule must match principal, method, upgrade and path together. The first rule switches the app to rules mode; " +
 			"clearing rules never widens access. Returning to legacy access or forgetting a machine node needs --ack-widen. " +
-			"Changes apply to the next request without restarting the app's node.",
+			"Rule edits apply to the next request without restarting the app's node; the first rule (entering rules mode) and leaving rules mode restart it, ending its open connections.",
 		Args: cobra.NoArgs,
 		RunE: runCommandGroup,
 	}
@@ -513,7 +518,7 @@ func init() {
 	writeOutput["changed"] = map[string]any{"type": "boolean"}
 	writeOutput["migrated_legacy"] = stringArraySchema()
 	writeOutput["dropped_legacy"] = stringArraySchema()
-	writeOutput["daemon_running"] = map[string]any{"type": "boolean", "description": "True when a running daemon applies the change to its next request without restarting the node; false means it applies when the daemon starts."}
+	writeOutput["daemon_running"] = map[string]any{"type": "boolean", "description": "True when a running daemon applies the change: rule edits on the next request without a restart; entering or leaving rules mode restarts the app's node. False means it applies when the daemon starts."}
 	writeOutput["message"] = map[string]any{"type": "string"}
 	writeOutputSchema := objectSchema(writeOutput, "app", "changed", "caller_mode", "rules", "machine_nodes", "daemon_running")
 
@@ -533,7 +538,7 @@ func init() {
 			Name: "callers_set",
 			Description: "Replace every caller rule of one HTTP/file app (at least one rule; use callers_clear to remove them). The first rule enters rules mode; node: principals are recorded in machine_nodes. " +
 				"Legacy allowed_users tag entries are refused (caller_rules_legacy_tag_conflict) unless migrate_legacy converts each into a full-access rule, listed in migrated_legacy. " +
-				"Applies to the next request without restarting the node. A running daemon without the callers capability refuses the write (daemon_upgrade_required). Owner scope only." + mcpPublicOwnerNote,
+				"Rule edits apply to the next request without restarting the node; the first rule on an app enters rules mode and restarts its node once, ending open connections. A running daemon without the callers capability refuses the write (daemon_upgrade_required). Owner scope only." + mcpPublicOwnerNote,
 			InputSchema: objectSchema(map[string]any{
 				"app":            map[string]any{"type": "string", "minLength": 1},
 				"rules":          map[string]any{"type": "array", "minItems": 1, "items": callerRuleSchema},

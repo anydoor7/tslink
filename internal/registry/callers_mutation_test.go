@@ -126,6 +126,9 @@ func TestSetCallersRecordsMachineNodesAndAnchorsLifetimes(t *testing.T) {
 	if err != nil || !change.Changed {
 		t.Fatalf("set: %+v %v", change, err)
 	}
+	if !change.ModeChanged {
+		t.Fatal("the first rule did not report entering rules mode")
+	}
 	svc := change.Service
 	if svc.CallerMode != callerpolicy.CallerModeRules || !slices.Equal(svc.MachineNodes, []string{"node:nOWNER"}) {
 		t.Fatalf("mode %q nodes %v", svc.CallerMode, svc.MachineNodes)
@@ -137,6 +140,9 @@ func TestSetCallersRecordsMachineNodesAndAnchorsLifetimes(t *testing.T) {
 	change, err = SetCallersContext(context.Background(), path, "docs", rules[1:], false, agentT0, nil)
 	if err != nil || !slices.Equal(change.Service.MachineNodes, []string{"node:nOWNER"}) {
 		t.Fatalf("replace forgot a machine node: %v %v", change.Service.MachineNodes, err)
+	}
+	if change.ModeChanged {
+		t.Fatal("a rule edit inside rules mode reported a mode change")
 	}
 	if _, err := ForgetMachineNodeContext(context.Background(), path, "docs", "node:nOWNER", false, nil); codeOf(err) != CodeAckWidenRequired {
 		t.Fatalf("forget without ack: %v", err)

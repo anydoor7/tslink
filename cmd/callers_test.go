@@ -287,8 +287,13 @@ func TestCallersCapabilityGate(t *testing.T) {
 	}
 	f.snapshot = &tsRuntime.Snapshot{DaemonInstanceID: "pid:1/start:1", Capabilities: []string{callerpolicy.CapabilityCallers}}
 	data, err := runCallersRoot(t, "callers", "add", "web", "--principal", "tag:ci", "--method", "GET")
-	if err != nil || data["daemon_running"] != true || !strings.Contains(data["message"].(string), "next request without restarting") {
-		t.Fatalf("capable daemon: %v %v", data, err)
+	// The first rule enters rules mode: the node restarts, and says so.
+	if err != nil || data["daemon_running"] != true || !strings.Contains(data["message"].(string), "node restarts now") {
+		t.Fatalf("capable daemon, first rule: %v %v", data, err)
+	}
+	data, err = runCallersRoot(t, "callers", "add", "web", "--principal", "tag:deploy", "--method", "GET")
+	if err != nil || !strings.Contains(data["message"].(string), "next request without restarting") {
+		t.Fatalf("capable daemon, rule edit: %v %v", data, err)
 	}
 }
 

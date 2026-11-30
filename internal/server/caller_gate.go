@@ -75,7 +75,7 @@ type callerRuntime struct {
 	mu          sync.Mutex
 	latchFailed time.Time
 	timer       *time.Timer
-	deadline time.Time
+	deadline    time.Time
 	// load reads the registry the deadline timer decides against.
 	load func() (*registry.Registry, error)
 	path string
