@@ -48,6 +48,14 @@ tslink uninstall                      # before stop if disabling KeepAlive autos
 | no Aqua / `gui/$(id -u)` | GUI-domain follows uid's **Aqua** session, not caller transport. **First install** → `user/$(id -u)` fallback. **Upgrade** refuses if prior domain uncheckable → `launchctl_domain_unavailable` exit 1 with `unavailable_domain`, `force_available`, `force_command`, `force_risk`. |
 | binary not found | add `$HOME/go/bin` to PATH |
 
+### Remote devices fail, daemon host is fine
+
+Symptom: services do not open from other devices, while on the daemon host the same tailnet names respond normally.
+
+- Check first: `tls.handshake.failed` records (`reset`/`eof`, also `timeout_before_hello`) in `logs/tslink.err.log`, and whole-host load. A CPU-saturated host starves the userspace nodes' TLS handshakes.
+- Not evidence: no access-log entries for the device (the access log records only requests after a completed handshake, so "client never sent" and "handshake failed" look the same there); fast local access (it exercises the host's loopback path, not the cross-device handshake path).
+- Action: reduce host load, then re-check before asking the user to reconnect Tailscale.
+
 ## Cross-platform notes
 
 - Windows Task Scheduler: session supervisor, exponential daemon backoff (1–60s, breaker after 8 unstable runs).
