@@ -52,7 +52,7 @@ tslink uninstall                      # before stop if disabling KeepAlive autos
 
 Symptom: services do not open from other devices, while on the daemon host the same tailnet names respond normally.
 
-- Check first: `tls.handshake.failed` records (`reset`/`eof`, also `timeout_before_hello`) in `logs/tslink.err.log`, and whole-host load. A CPU-saturated host starves the userspace nodes' TLS handshakes.
+- Check first: `tls.handshake.failed` records (`reset`/`eof`, also `timeout_before_hello`) in `logs/tslink.err.log`, and whole-host load. Handshake failures of this kind have coincided with a saturated host and cleared within minutes of reducing load; the mechanism is not established.
 - Not evidence: no access-log entries for the device (the access log records only requests after a completed handshake, so "client never sent" and "handshake failed" look the same there); fast local access (it exercises the host's loopback path, not the cross-device handshake path).
 - Action: reduce host load, then re-check before asking the user to reconnect Tailscale.
 
