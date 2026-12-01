@@ -164,8 +164,11 @@ func AddBlock(ctx context.Context, path string, req BlockRequest) (PolicyChange,
 				return false, err
 			}
 		}
+		// Expired blocks enforce nothing: drop them so they never fill the
+		// table against other apps' stops.
+		view.Registry.Blocks = slices.DeleteFunc(view.Registry.Blocks, func(b Block) bool { return !b.Active(created) })
 		if len(view.Registry.Blocks) >= callerpolicy.MaxBlocks {
-			return false, CodedError{Code: CodeInvalidBlock, Message: fmt.Sprintf("at most %d blocks are allowed; remove expired ones with tslink unblock", callerpolicy.MaxBlocks), Next: []string{"tslink blocks list"}}
+			return false, CodedError{Code: CodeInvalidBlock, Message: fmt.Sprintf("at most %d active blocks are allowed", callerpolicy.MaxBlocks), Next: []string{"tslink blocks list"}}
 		}
 		for {
 			block.ID = newBlockID(created)

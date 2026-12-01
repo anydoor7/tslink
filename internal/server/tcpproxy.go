@@ -69,7 +69,7 @@ func serveTCP(ctx context.Context, ln net.Listener, target, name string) {
 func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string) {
 	enableTCPKeepAlive(clientConn)
 	dial := tcpDialContext
-	attest := func() {}
+	attest := func(context.Context) {}
 	if opts, _ := ctx.Value(tcpAccessKey{}).(*tcpAccessOptions); opts != nil && opts.policy != nil {
 		// The admission point: blocks and the deny list decide and the
 		// connection is registered before the backend is dialed; revoking
@@ -85,7 +85,9 @@ func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string
 		defer done()
 		ctx = admitted
 		dial = opts.policy.guardDial(tcpDialContext)
-		attest = func() { opts.policy.attestFromResolver(ctx, opts.identity, remoteAddrString(clientConn)) }
+		attest = func(ctx context.Context) {
+			opts.policy.attestFromResolver(ctx, opts.identity, remoteAddrString(clientConn))
+		}
 	}
 	clientConn, finish := tcpAccessBegin(ctx, clientConn, name, "")
 	defer finish()
@@ -144,9 +146,14 @@ func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string
 		}
 	}()
 
-	// Off the dial path: the bytes already flow while it resolves.
-	attest()
+	// Off the dial path and off this goroutine: the bytes already flow
+	// while it resolves, and the connection ending cancels it.
+	attestCtx, stopAttest := context.WithCancel(ctx)
+	attested := make(chan struct{})
+	go func() { defer close(attested); attest(attestCtx) }()
 	wg.Wait()
+	stopAttest()
+	<-attested
 }
 
 func enableTCPKeepAlive(conn net.Conn) {

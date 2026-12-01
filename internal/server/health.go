@@ -195,7 +195,13 @@ func (s *Server) healthCycle(ctx context.Context, r *health.Recorder, now time.T
 	}
 	results := make(chan result, 2*len(targets))
 	jobs := 0
+	callers := s.callerRuntime()
 	for _, target := range targets {
+		if callers.deniesUpstream(target.Service) {
+			// N6: no probe dials a denied port; the service is isolated
+			// with upstream_port_denied anyway.
+			continue
+		}
 		identity := healthProbeIdentity(target.Service, target.CanonicalHost)
 		previous := r.Previous(target.Service.Name, identity)
 		cfg := registry.HealthConfig{}

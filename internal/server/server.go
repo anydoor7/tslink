@@ -2516,7 +2516,7 @@ func (s *Server) startNodeLocked(ctx context.Context, svc registry.Service, prov
 			},
 			TrackAttestation: func(ctx context.Context, who *apitype.WhoIsResponse) {
 				if caller != nil {
-					caller.trackAttestation(ctx, newAttestation(who, serverNowFn()))
+					caller.trackAttestation(ctx, cachedAttestation(who))
 				}
 			},
 		})

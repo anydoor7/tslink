@@ -26,7 +26,7 @@ func TestAdmitFreezeAndUpstreamDeny(t *testing.T) {
 			ID: "b_test", Kind: registry.BlockKindFreeze, Scope: registry.BlockScope{Apps: []string{"app"}},
 			Reason: "pause", By: "o", Revision: 1, CreatedAt: now,
 		}},
-		deny: []int{21118},
+		deny: []int{7443},
 	}
 	_, _, frozen := rt.admit(context.Background(), &trackedConn{service: "app"})
 	if frozen.Reason != callerpolicy.ReasonFrozen {
@@ -41,12 +41,12 @@ func TestAdmitFreezeAndUpstreamDeny(t *testing.T) {
 		dialed.Store(true)
 		return nil, nil
 	})
-	_, denyErr := dial(context.Background(), "tcp", "127.0.0.1:21118")
+	_, denyErr := dial(context.Background(), "tcp", "127.0.0.1:7443")
 	if denyErr == nil {
 		t.Fatal("denied port dialed")
 	}
 	var denied errUpstreamPortDenied
-	if !errors.As(denyErr, &denied) || denied.port != 21118 {
+	if !errors.As(denyErr, &denied) || denied.port != 7443 {
 		t.Fatalf("dial err = %T %v", denyErr, denyErr)
 	}
 	if _, allowErr := dial(context.Background(), "tcp", "127.0.0.1:9"); allowErr != nil || !dialed.Load() {

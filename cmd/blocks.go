@@ -150,6 +150,15 @@ func blockExpiry(forValue string, now time.Time) (*time.Time, error) {
 	return l.Deadline, nil
 }
 
+// blockCapabilities is what the running daemon must advertise to enforce a
+// block on scope: a pool scope also needs route pools.
+func blockCapabilities(scope registry.BlockScope) []string {
+	if len(scope.Pools) > 0 {
+		return []string{callerpolicy.CapabilityBlocks, callerpolicy.CapabilityPools}
+	}
+	return []string{callerpolicy.CapabilityBlocks}
+}
+
 func buildBlockScope(apps, pools []string, all bool) (registry.BlockScope, error) {
 	if all {
 		if len(apps) > 0 || len(pools) > 0 {
@@ -210,7 +219,7 @@ func isolateContext(ctx context.Context, regPath string, args isolateArguments) 
 		return BlockWriteResult{}, err
 	}
 	var change registry.PolicyChange
-	outcome, err := withCapabilityGate([]string{callerpolicy.CapabilityBlocks}, func() error {
+	outcome, err := withCapabilityGate(blockCapabilities(scope), func() error {
 		var werr error
 		change, werr = registry.AddBlock(ctx, regPath, registry.BlockRequest{
 			Kind:      registry.BlockKindIsolate,
@@ -247,7 +256,7 @@ func freezeContext(ctx context.Context, regPath string, args freezeArguments) (B
 		return BlockWriteResult{}, err
 	}
 	var change registry.PolicyChange
-	outcome, err := withCapabilityGate([]string{callerpolicy.CapabilityBlocks}, func() error {
+	outcome, err := withCapabilityGate(blockCapabilities(scope), func() error {
 		var werr error
 		change, werr = registry.AddBlock(ctx, regPath, registry.BlockRequest{
 			Kind:      registry.BlockKindFreeze,

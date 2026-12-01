@@ -6,11 +6,13 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/anydoor7/tslink/internal/callerpolicy"
 	"github.com/anydoor7/tslink/internal/registry"
+	"tailscale.com/client/tailscale/apitype"
 )
 
 // installedPolicy is the registry-wide policy the admission points decide
@@ -38,12 +40,23 @@ func (p installedPolicy) decide(c trackedConn, now time.Time) registry.BlockDeci
 	if p.denies(c.port) {
 		return registry.BlockDecision{Reason: registry.CodeUpstreamPortDenied}
 	}
+	if c.att != nil && c.att.cached && p.tagIsolateCovers(c.service, now) {
+		return registry.BlockDecision{Reason: callerpolicy.ReasonIsolated}
+	}
 	var caller *callerpolicy.Caller
 	if c.att != nil {
 		value := c.att.caller()
 		caller = &value
 	}
 	return registry.DecideBlocks(p.blocks, c.service, caller, c.public, now)
+}
+
+// tagIsolateCovers reports an active tag isolate covering app: a cached
+// identity's tags may be up to a cache TTL old, so it never decides one.
+func (p installedPolicy) tagIsolateCovers(app string, now time.Time) bool {
+	return slices.ContainsFunc(p.blocks, func(b registry.Block) bool {
+		return b.Kind == registry.BlockKindIsolate && !strings.HasPrefix(b.Principal, callerpolicy.NodePrefix) && b.Active(now) && b.Covers(app)
+	})
 }
 
 // admitIdentityAttempts bounds the WhoIs retries of one admission: a block
@@ -88,8 +101,7 @@ func (c *callerRuntime) admit(ctx context.Context, t *trackedConn) (context.Cont
 // LocalAPI call beyond the one its access log makes. The caller runs it once
 // the connection is proxying, never before the backend dial; until it lands
 // an isolate covering the app ends the entry (no identity is fail-closed).
-// The cached identity is at most one cache TTL older than the connection;
-// it only selects which entries an isolate ends, never admits anything.
+// The identity is marked cached: see attestation.cached.
 func (c *callerRuntime) attestFromResolver(ctx context.Context, resolver *IdentityResolver, remote string) {
 	if resolver == nil {
 		return
@@ -100,7 +112,13 @@ func (c *callerRuntime) attestFromResolver(ctx context.Context, resolver *Identi
 	if who == nil || who.Node == nil || who.UserProfile == nil {
 		return
 	}
-	c.trackAttestation(ctx, newAttestation(who, serverNowFn()))
+	c.trackAttestation(ctx, cachedAttestation(who))
+}
+
+func cachedAttestation(who *apitype.WhoIsResponse) *attestation {
+	att := newAttestation(who, serverNowFn())
+	att.cached = true
+	return att
 }
 
 // revokePolicy ends every tracked connection the installed policy no longer
@@ -261,6 +279,18 @@ func waitClosed(ctx context.Context, chans []<-chan struct{}, limit time.Duratio
 		}
 	}
 	return true
+}
+
+// deniesUpstream reports whether the installed deny list refuses the port
+// svc dials; a nil runtime denies nothing.
+func (c *callerRuntime) deniesUpstream(svc registry.Service) bool {
+	if c == nil {
+		return false
+	}
+	port := serviceUpstreamPort(svc)
+	c.policyMu.RLock()
+	defer c.policyMu.RUnlock()
+	return c.policy.denies(port)
 }
 
 // errUpstreamPortDenied refuses a dial to a port policy.upstream_deny_ports

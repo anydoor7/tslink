@@ -83,7 +83,7 @@ func (c *callerRuntime) serveAdmitted(w http.ResponseWriter, r *http.Request, en
 // admissionWhois reuses the WhoIs captured at policy admission for a later
 // gate that would otherwise identify the caller again.
 func admissionWhois(ctx context.Context) (*apitype.WhoIsResponse, bool) {
-	if entry := trackedFromContext(ctx); entry != nil && entry.att != nil && entry.att.who != nil {
+	if entry := trackedFromContext(ctx); entry != nil && entry.att != nil && !entry.att.cached && entry.att.who != nil {
 		return entry.att.who, true
 	}
 	return nil, false

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -338,9 +339,12 @@ func treeDigest(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, path)
-		// A directory is compared by mode and by the entries below it: its
-		// own mtime moves with the test's appends on some filesystems.
+		// On Windows a directory is compared by mode and by the entries
+		// below it: NTFS moves its mtime with the test's own appends.
 		v := info.Mode().String()
+		if !info.Mode().IsRegular() && runtime.GOOS != "windows" {
+			v += fmt.Sprintf(" %d %d", info.Size(), info.ModTime().UnixNano())
+		}
 		if info.Mode().IsRegular() {
 			v += fmt.Sprintf(" %d %d", info.Size(), info.ModTime().UnixNano())
 			data, err := os.ReadFile(path)

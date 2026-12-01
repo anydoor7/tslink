@@ -27,6 +27,11 @@ type attestation struct {
 	NodeName     string
 	Tags         []string
 	Time         time.Time
+	// cached marks an identity read from the node's IdentityResolver cache
+	// rather than a fresh WhoIs: it decides node isolates and freezes, but
+	// any tag isolate covering the app ends the entry, and it is never
+	// reused for authorization.
+	cached bool
 }
 
 func newAttestation(who *apitype.WhoIsResponse, now time.Time) *attestation {

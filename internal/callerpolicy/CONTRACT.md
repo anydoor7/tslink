@@ -4,7 +4,7 @@ Single source of rules, evaluation, limiter, paths, names (`names.go`) and bound
 
 ## Identity and rules
 
-- **N1** Authorization uses a fresh per-request WhoIs; failure denies. Headers, audit, limits and connection tracking reuse it. The identity cache only enriches, and attests a TCP entry for isolate matching (never admits).
+- **N1** Authorization uses a fresh per-request WhoIs; failure denies. Headers, audit, limits and conn tracking reuse it. The identity cache only enriches; an entry it attested is matched by `node:` isolates, ended by any tag isolate on its app.
 - **N2** Inbound `x-tailscale-*`, `tailscale-*`, `x-tslink-*` headers are stripped in every spelling. Loopback is not an authentication boundary.
 - Machine path: a node in `machine_nodes` or named `node:` by a rule (even untagged, overriding owner/admin), else any tagged node. Funnel visitors excluded.
 - Order: attestation, block, classification, rule, concurrency, rate.

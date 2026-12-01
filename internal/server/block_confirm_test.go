@@ -233,8 +233,9 @@ func (c *resolvingCapture) RecordResolved(_ accesslog.Event, resolve func() acce
 
 // A TCP connection's policy attestation shares its access log's LocalAPI
 // WhoIs (one call for both, even though both miss the cache together), is
-// recorded without delaying the proxied bytes, and decides which isolate
-// ends it: one naming another tag leaves it open, one naming its tag ends it.
+// recorded without delaying the proxied bytes, and decides isolates: one
+// naming another node leaves it open; any tag isolate on the app ends it,
+// because a cached identity's tags are never trusted to spare an entry.
 func TestTCPAttestationSharesTheAccessLogWhoIsAndDecidesIsolates(t *testing.T) {
 	backend, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -257,7 +258,7 @@ func TestTCPAttestationSharesTheAccessLogWhoIsAndDecidesIsolates(t *testing.T) {
 	}
 	client := &LocalClient{OmitAuth: true, Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
-		time.Sleep(100 * time.Millisecond) // both lookups miss the cache together
+		time.Sleep(300 * time.Millisecond) // both lookups miss the cache together
 		body, _ := json.Marshal(who)
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	})}
@@ -284,7 +285,7 @@ func TestTCPAttestationSharesTheAccessLogWhoIsAndDecidesIsolates(t *testing.T) {
 	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "hi" {
 		t.Fatalf("echo %q, %v", buf, err)
 	}
-	if elapsed := time.Since(start); elapsed >= 100*time.Millisecond {
+	if elapsed := time.Since(start); elapsed >= 300*time.Millisecond {
 		t.Fatalf("first bytes took %v: the WhoIs ran before proxying", elapsed)
 	}
 	deadline := time.Now().Add(2 * time.Second)
@@ -302,19 +303,19 @@ func TestTCPAttestationSharesTheAccessLogWhoIsAndDecidesIsolates(t *testing.T) {
 	isolate := func(id, principal string, rev uint64) *registry.Registry {
 		return &registry.Registry{Blocks: []registry.Block{{ID: id, Kind: registry.BlockKindIsolate, Principal: principal, Scope: registry.BlockScope{Apps: []string{"app"}}, Reason: "stop", By: "o", Revision: rev, CreatedAt: now}}}
 	}
-	rt.applyPolicy(isolate("b_other", "tag:other", 1), now)
+	rt.applyPolicy(isolate("b_other", "node:n2", 1), now)
 	if _, err := io.WriteString(conn, "ok"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ok" {
-		t.Fatalf("isolate of another tag ended the connection: %q, %v", buf, err)
+		t.Fatalf("isolate of another node ended the connection: %q, %v", buf, err)
 	}
-	rt.applyPolicy(isolate("b_x", "tag:agent-x", 2), now)
+	rt.applyPolicy(isolate("b_t", "tag:unrelated", 2), now)
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if n, err := conn.Read(buf); err == nil {
-		t.Fatalf("connection still open after isolating its tag (read %d bytes)", n)
+		t.Fatalf("cache-attested connection survived a tag isolate (read %d bytes)", n)
 	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
-		t.Fatal("isolating the connection's tag did not end it within 2s")
+		t.Fatal("tag isolate did not end the cache-attested connection within 2s")
 	}
 }
 

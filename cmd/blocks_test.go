@@ -459,3 +459,16 @@ func TestBlocksDenyPorts(t *testing.T) {
 		t.Fatalf("ports after clear = %v", ports)
 	}
 }
+
+// A pool-scoped block needs a daemon that enforces route pools: a daemon
+// advertising blocks but not pools refuses it rather than reporting a block
+// that matches nothing as applied.
+func TestPoolScopedBlockNeedsThePoolsCapability(t *testing.T) {
+	regPath := blocksFixture(t)
+	installGateFakes(t, &gateFakes{liveID: "pid:1/start:1", snapshot: &tsRuntime.Snapshot{DaemonInstanceID: "pid:1/start:1", Capabilities: []string{callerpolicy.CapabilityCallers, callerpolicy.CapabilityBlocks, callerpolicy.CapabilityUpstreamDeny}}})
+	_, err := freezeContext(context.Background(), regPath, freezeArguments{Pools: []string{"previews"}, Reason: "stop"})
+	wantCode(t, err, codeDaemonUpgradeRequired, output.ExitConflict)
+	if reg, _, lerr := registry.LoadForRuntime(regPath); lerr != nil || len(reg.Blocks) != 0 {
+		t.Fatalf("pool block stored without the pools capability: %v, %v", reg.Blocks, lerr)
+	}
+}
