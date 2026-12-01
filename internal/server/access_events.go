@@ -105,18 +105,23 @@ func accessGoneBeforeDecision(r *http.Request) bool {
 
 // serverCancel is the cause TSLink gives when it cancels in-flight requests
 // itself; reason names it in the access log. The client did not go away and
-// the backend did not fail.
-type serverCancel struct{ reason string }
+// the backend did not fail. revoked marks a policy revocation (a block, the
+// upstream deny list or a caller rule): only that cause also cuts the
+// response, where route and node teardown still answer with their own page.
+type serverCancel struct {
+	reason  string
+	revoked bool
+}
 
 func (c serverCancel) Error() string { return "request canceled by tslink: " + c.reason }
 
 var (
 	// errRouteClosed cancels the requests of a gateway route being torn down.
-	errRouteClosed error = serverCancel{"route_closed"}
+	errRouteClosed error = serverCancel{reason: "route_closed"}
 	// errNodeClosed cancels the requests an app node still serves when its
 	// graceful shutdown runs out of time, on stop or reload, and the guest
 	// requests a guest-gated node ends as it stops.
-	errNodeClosed error = serverCancel{"node_closed"}
+	errNodeClosed error = serverCancel{reason: "node_closed"}
 )
 
 // serverCause reports whether TSLink itself canceled ctx, and its reason.

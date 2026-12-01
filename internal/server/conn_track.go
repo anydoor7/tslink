@@ -120,7 +120,7 @@ func (t *connTracker) revoke(decide func(trackedConn) string) []<-chan struct{} 
 	var ended []<-chan struct{}
 	for _, c := range candidates {
 		if reason := decide(c.view); reason != "" {
-			c.entry.cancel(serverCancel{reason})
+			c.entry.cancel(serverCancel{reason: reason, revoked: true})
 			ended = append(ended, c.entry.closed)
 		}
 	}

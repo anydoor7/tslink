@@ -26,6 +26,9 @@ func policyDenial(w http.ResponseWriter, r *http.Request, reason string) {
 	gatewayErrorPage(w, r, http.StatusForbidden, reason, message, "")
 }
 
+// whoisTimeout bounds one admission-time WhoIs.
+const whoisTimeout = 5 * time.Second
+
 // whoisIdentify returns an identify function making a fresh WhoIs of
 // remote through provide, for an isolate that needs the caller's identity.
 func whoisIdentify(provide func() (*LocalClient, error), remote string) func(context.Context) *attestation {
@@ -37,7 +40,7 @@ func whoisIdentify(provide func() (*LocalClient, error), remote string) func(con
 		if err != nil || lc == nil {
 			return nil
 		}
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, whoisTimeout)
 		defer cancel()
 		who, err := lc.WhoIs(ctx, remote)
 		if err != nil || who == nil || who.Node == nil {
@@ -109,8 +112,8 @@ func serviceUpstreamPort(svc registry.Service) int {
 	return port
 }
 
-// revocableWriter ends a response TSLink revoked: once its context is
-// canceled every write fails, and a write blocked on a slow client is
+// revocableWriter ends a response the policy revoked: once its context is
+// canceled with a revocation cause every write fails, and a write blocked on a slow client is
 // released by an immediate write deadline. It unwraps for
 // http.ResponseController, so flushing, hijacking and deadlines still reach
 // the server's writer.
@@ -136,10 +139,8 @@ func newRevocableWriter(ctx context.Context, w http.ResponseWriter) *revocableWr
 }
 
 func (rw *revocableWriter) Write(p []byte) (int, error) {
-	if err := context.Cause(rw.ctx); err != nil {
-		if revokedByPolicy(rw.ctx) {
-			return 0, err
-		}
+	if revokedByPolicy(rw.ctx) {
+		return 0, context.Cause(rw.ctx)
 	}
 	return rw.ResponseWriter.Write(p)
 }
@@ -154,9 +155,8 @@ func (rw *revocableWriter) finish() {
 	rw.mu.Unlock()
 }
 
-// revokedByPolicy is true only for a policy revocation; route or node teardown
-// still answers with its own error page.
+// revokedByPolicy is true only when the policy applier revoked the entry.
 func revokedByPolicy(ctx context.Context) bool {
 	c, ok := serverCause(ctx)
-	return ok && c.reason != "route_closed" && c.reason != "node_closed"
+	return ok && c.revoked
 }

@@ -82,12 +82,20 @@ func (c *callerRuntime) admit(ctx context.Context, t *trackedConn) (context.Cont
 	}
 }
 
-// trackConnIdentityFromResolver records who admitted a long-lived TCP entry,
-// sharing the node's IdentityResolver cache with its access log.
-func (c *callerRuntime) trackConnIdentityFromResolver(ctx context.Context, resolver *IdentityResolver, remote string) {
+// attestFromResolver records who opened a TCP entry so a later isolate
+// decides it by that identity. It shares the node's IdentityResolver (cache
+// and in-flight lookup) with the access log, so the connection costs no
+// LocalAPI call beyond the one its access log makes. The caller runs it once
+// the connection is proxying, never before the backend dial; until it lands
+// an isolate covering the app ends the entry (no identity is fail-closed).
+// The cached identity is at most one cache TTL older than the connection;
+// it only selects which entries an isolate ends, never admits anything.
+func (c *callerRuntime) attestFromResolver(ctx context.Context, resolver *IdentityResolver, remote string) {
 	if resolver == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, whoisTimeout)
+	defer cancel()
 	who := resolver.whoIs(ctx, remote)
 	if who == nil || who.Node == nil || who.UserProfile == nil {
 		return
@@ -178,7 +186,7 @@ func (c *callerRuntime) confirmOnce(ctx context.Context) bool {
 	if target == nil {
 		return false
 	}
-	closed := waitClosed(ctx, waiting, callerpolicy.ConnCloseWait)
+	closed := waitClosed(ctx, waiting, c.closeWait)
 	if ctx.Err() != nil {
 		return false
 	}
@@ -283,7 +291,18 @@ func (c *callerRuntime) guardDial(dial dialFunc) dialFunc {
 		if err != nil {
 			return nil, err
 		}
-		return c.upstream.track(conn, port), nil
+		tracked := c.upstream.track(conn, port)
+		// A deny list installed while dialing: the applier's closeDenied
+		// runs after the install, so either it sees this tracked
+		// connection or this recheck sees the new list.
+		c.policyMu.RLock()
+		denied = c.policy.denies(port)
+		c.policyMu.RUnlock()
+		if denied {
+			_ = tracked.Close()
+			return nil, errUpstreamPortDenied{port}
+		}
+		return tracked, nil
 	}
 }
 

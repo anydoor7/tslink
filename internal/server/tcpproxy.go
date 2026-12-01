@@ -69,6 +69,7 @@ func serveTCP(ctx context.Context, ln net.Listener, target, name string) {
 func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string) {
 	enableTCPKeepAlive(clientConn)
 	dial := tcpDialContext
+	attest := func() {}
 	if opts, _ := ctx.Value(tcpAccessKey{}).(*tcpAccessOptions); opts != nil && opts.policy != nil {
 		// The admission point: blocks and the deny list decide and the
 		// connection is registered before the backend is dialed; revoking
@@ -83,8 +84,8 @@ func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string
 		}
 		defer done()
 		ctx = admitted
-		opts.policy.trackConnIdentityFromResolver(ctx, opts.identity, remoteAddrString(clientConn))
 		dial = opts.policy.guardDial(tcpDialContext)
+		attest = func() { opts.policy.attestFromResolver(ctx, opts.identity, remoteAddrString(clientConn)) }
 	}
 	clientConn, finish := tcpAccessBegin(ctx, clientConn, name, "")
 	defer finish()
@@ -143,6 +144,8 @@ func handleTCPConn(ctx context.Context, clientConn net.Conn, target, name string
 		}
 	}()
 
+	// Off the dial path: the bytes already flow while it resolves.
+	attest()
 	wg.Wait()
 }
 

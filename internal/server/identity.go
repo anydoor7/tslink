@@ -90,6 +90,11 @@ type IdentityResolver struct {
 	// warned keeps a permanently unavailable client from writing one warning
 	// per request into the log it is trying to annotate.
 	warned bool
+	// flights coalesces concurrent misses for one IP into one LocalAPI
+	// WhoIs: a TCP connection's access log and its policy attestation
+	// resolve the same caller at the same time.
+	flightMu sync.Mutex
+	flights  map[string]*whoisFlight
 }
 
 // NewIdentityResolver returns a resolver that acquires its local client on
@@ -151,6 +156,42 @@ func (r *IdentityResolver) whoIs(ctx context.Context, remoteAddr string) *apityp
 	if cached := r.cache.get(ip); cached != nil {
 		return cached
 	}
+	r.flightMu.Lock()
+	if f := r.flights[ip]; f != nil {
+		r.flightMu.Unlock()
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			return nil
+		}
+		if f.resp != nil {
+			return f.resp
+		}
+		// The leader failed, perhaps only because its own context ended.
+		return r.lookup(ctx, ip, remoteAddr)
+	}
+	f := &whoisFlight{done: make(chan struct{})}
+	if r.flights == nil {
+		r.flights = map[string]*whoisFlight{}
+	}
+	r.flights[ip] = f
+	r.flightMu.Unlock()
+	f.resp = r.lookup(ctx, ip, remoteAddr)
+	r.flightMu.Lock()
+	delete(r.flights, ip)
+	r.flightMu.Unlock()
+	close(f.done)
+	return f.resp
+}
+
+// whoisFlight is one LocalAPI WhoIs others wait on; resp is set before done
+// closes.
+type whoisFlight struct {
+	done chan struct{}
+	resp *apitype.WhoIsResponse
+}
+
+func (r *IdentityResolver) lookup(ctx context.Context, ip, remoteAddr string) *apitype.WhoIsResponse {
 	client := r.localClient()
 	if client == nil {
 		return nil

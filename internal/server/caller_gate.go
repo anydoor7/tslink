@@ -86,6 +86,9 @@ type callerRuntime struct {
 	applied       uint64
 	pending       uint64
 	confirmKick   chan struct{}
+	// closeWait is how long a confirmation waits for ended entries before
+	// it publishes policy_close_pending (callerpolicy.ConnCloseWait).
+	closeWait time.Duration
 	// publish writes runtime.json after applied or pending changes.
 	publish func()
 	// appliedRevisionFn is registry.AppliedPolicyRevision.
@@ -105,7 +108,7 @@ type callerRuntime struct {
 
 func newCallerRuntime() *callerRuntime {
 	return &callerRuntime{limiter: callerpolicy.NewLimiter(), conns: newConnTracker(), expire: registry.TryExpireCallerRules,
-		confirmKick: make(chan struct{}, 1), appliedRevisionFn: registry.AppliedPolicyRevision}
+		confirmKick: make(chan struct{}, 1), closeWait: callerpolicy.ConnCloseWait, appliedRevisionFn: registry.AppliedPolicyRevision}
 }
 
 // callerRequest is the part of r a caller rule constrains.
