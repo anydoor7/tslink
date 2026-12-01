@@ -21,24 +21,24 @@ func TestDecideBlocks(t *testing.T) {
 		needID bool
 	}{
 		{
-			name: "freeze",
+			name:   "freeze",
 			blocks: []Block{{ID: "b1", Kind: BlockKindFreeze, Scope: BlockScope{Apps: []string{"web"}}, Reason: "pause", By: "o", Revision: 1, CreatedAt: now}},
-			app: "web", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}}, want: callerpolicy.ReasonFrozen,
+			app:    "web", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}}, want: callerpolicy.ReasonFrozen,
 		},
 		{
-			name: "isolate match",
+			name:   "isolate match",
 			blocks: []Block{{ID: "b2", Kind: BlockKindIsolate, Principal: "tag:agent", Scope: BlockScope{Apps: []string{"web"}}, Reason: "runaway", By: "o", Revision: 1, CreatedAt: now}},
-			app: "web", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}}, want: callerpolicy.ReasonIsolated,
+			app:    "web", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}}, want: callerpolicy.ReasonIsolated,
 		},
 		{
-			name: "isolate miss",
+			name:   "isolate miss",
 			blocks: []Block{{ID: "b2", Kind: BlockKindIsolate, Principal: "tag:agent", Scope: BlockScope{Apps: []string{"web"}}, Reason: "runaway", By: "o", Revision: 1, CreatedAt: now}},
-			app: "web", caller: &callerpolicy.Caller{Tags: []string{"tag:other"}},
+			app:    "web", caller: &callerpolicy.Caller{Tags: []string{"tag:other"}},
 		},
 		{
-			name: "unknown identity for isolate",
+			name:   "unknown identity for isolate",
 			blocks: []Block{{ID: "b2", Kind: BlockKindIsolate, Principal: "tag:agent", Scope: BlockScope{Apps: []string{"web"}}, Reason: "runaway", By: "o", Revision: 1, CreatedAt: now}},
-			app: "web", needID: true,
+			app:    "web", needID: true,
 		},
 		{
 			name: "funnel visitor frozen not isolated",
@@ -49,14 +49,14 @@ func TestDecideBlocks(t *testing.T) {
 			app: "web", public: true, caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}}, want: callerpolicy.ReasonFrozen,
 		},
 		{
-			name: "expired block skipped",
+			name:   "expired block skipped",
 			blocks: []Block{{ID: "b3", Kind: BlockKindFreeze, Scope: BlockScope{Apps: []string{"api"}}, Reason: "old", By: "o", Revision: 1, CreatedAt: now, ExpiresAt: &past}},
-			app: "api", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}},
+			app:    "api", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}},
 		},
 		{
-			name: "not yet expired",
+			name:   "not yet expired",
 			blocks: []Block{{ID: "b4", Kind: BlockKindFreeze, Scope: BlockScope{Apps: []string{"api"}}, Reason: "later", By: "o", Revision: 1, CreatedAt: now, ExpiresAt: &future}},
-			app: "api", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}}, want: callerpolicy.ReasonFrozen,
+			app:    "api", caller: &callerpolicy.Caller{Tags: []string{"tag:agent"}}, want: callerpolicy.ReasonFrozen,
 		},
 	}
 	for _, c := range cases {

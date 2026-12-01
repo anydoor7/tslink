@@ -304,6 +304,7 @@ var mcpUncoveredCommands = map[string]string{
 	"tslink health":              "command group; its only leaf, health set, is covered",
 	"tslink limits":              "command group; its only leaf, limits set, is covered",
 	"tslink blocks":              "command group; list, isolate, freeze and unblock are covered",
+	"tslink blocks deny-ports":   "host-wide upstream dial policy, owner CLI only; removing a port widens what TSLink dials, which no reduced role may do",
 	"tslink callers":             "command group; list, set and clear are covered, add, mode and forget-node are excluded",
 	"tslink callers add":         "owner CLI convenience over callers_set; an agent sends the whole rule list",
 	"tslink callers mode":        "returning to legacy widens access; reduced roles must never widen, so the owner uses the CLI",

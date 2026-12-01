@@ -65,7 +65,7 @@ var mcpToolMinimalArguments = map[string]string{
 	"template_list":  `{}`,
 	"template_plan":  `{"name":"x"}`,
 	"template_apply": `{"name":"x"}`,
-	"blocks_list":    `{}`,
+	"blocks_list":    `{"apps":["web"]}`,
 	"isolate":        `{"principal":"tag:agent","apps":["web"],"reason":"test"}`,
 	"freeze":         `{"apps":["web"],"reason":"test"}`,
 	"unblock":        `{"id":"b_test"}`,

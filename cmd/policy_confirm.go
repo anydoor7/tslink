@@ -30,7 +30,7 @@ var (
 func blockPendingApplyError(revision uint64) error {
 	return registry.CodedError{
 		Code:    codeBlockPendingApply,
-		Message: fmt.Sprintf("the block was saved as policy revision %d, but the running daemon has not finished applying it within %s", revision, callerpolicy.ApplyConfirmWait),
+		Message: fmt.Sprintf("the change was saved as policy revision %d, but the running daemon has not confirmed applying it within %s", revision, callerpolicy.ApplyConfirmWait),
 		Next:    []string{"tslink status", "tslink blocks list"},
 	}
 }
@@ -58,6 +58,9 @@ func blockExistsInRegistry(id string) (bool, error) {
 // confirmPolicyWrite waits for the running daemon to publish policy_applied_revision
 // ≥ revision. When blockID is set, the block must still exist or block_superseded
 // is returned. daemonRunning false is a no-op: the caller reports daemon_not_running.
+// The change is already saved: a snapshot that cannot be read or a daemon that
+// cannot be identified is uncertain liveness, which keeps polling and ends as
+// block_pending_apply, never as an error claiming nothing was written.
 func confirmPolicyWrite(revision uint64, blockID string, daemonRunning bool) (message string, err error) {
 	if !daemonRunning {
 		return "", nil
@@ -75,17 +78,11 @@ func confirmPolicyWrite(revision uint64, blockID string, daemonRunning bool) (me
 
 	check := func() (done bool, msg string, err error) {
 		snapshot, snapErr := policyConfirmLoadRuntimeFn(runtimePath)
-		if snapErr != nil {
-			return false, "", daemonCapabilityUnverified(fmt.Sprintf("the daemon runtime snapshot is unreadable (%v)", snapErr))
-		}
-		if snapshot.Partial {
+		if snapErr != nil || snapshot.Partial {
 			return false, "", nil
 		}
 		liveID, idErr := policyConfirmInstanceIDFn(pidPath)
-		if idErr != nil {
-			return false, "", daemonCapabilityUnverified(fmt.Sprintf("the running daemon could not be identified (%v)", idErr))
-		}
-		if snapshot.DaemonInstanceID != liveID {
+		if idErr != nil || snapshot.DaemonInstanceID != liveID {
 			return false, "", nil
 		}
 		if snapshot.PolicyClosePending >= revision {

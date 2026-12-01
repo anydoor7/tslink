@@ -163,7 +163,7 @@ func buildBlockScope(apps, pools []string, all bool) (registry.BlockScope, error
 	return registry.BlockScope{Apps: apps, Pools: pools}, nil
 }
 
-func writeBlock(ctx context.Context, regPath, action string, change registry.PolicyChange, outcome capabilityGateOutcome, confirmID string, skipAudit bool, auditSubject string) (BlockWriteResult, error) {
+func writeBlock(ctx context.Context, regPath, action string, change registry.PolicyChange, outcome capabilityGateOutcome, confirmID string, auditSubject string) (BlockWriteResult, error) {
 	result := BlockWriteResult{Changed: change.Changed, Revision: change.Revision, DaemonRunning: !outcome.DaemonNotRunning}
 	if change.Block != nil {
 		v := blockViewFor(*change.Block, blocksNowFn())
@@ -173,30 +173,28 @@ func writeBlock(ctx context.Context, regPath, action string, change registry.Pol
 		result.Message = "Nothing changed; the stored blocks already matched."
 		return result, nil
 	}
-	now := blocksNowFn()
-	if !skipAudit {
-		app := ""
-		if change.Block != nil && len(change.Block.Scope.Apps) == 1 {
-			app = change.Block.Scope.Apps[0]
-		} else if change.Block != nil && change.Block.Scope.All {
-			app = "all"
-		}
-		if auditErr := mcpaudit.RecordChange(ctx, regPath, mcpaudit.Surface(ctx), blockActor(ctx), now, mcpaudit.Change{Action: action, App: app, Subject: auditSubject}); auditErr != nil {
-			result.AuditWarning = auditErr.Error()
-		}
+	app := ""
+	if change.Block != nil && len(change.Block.Scope.Apps) == 1 {
+		app = change.Block.Scope.Apps[0]
+	} else if change.Block != nil && change.Block.Scope.All {
+		app = "all"
 	}
-	if result.DaemonRunning {
-		msg, err := confirmPolicyWrite(change.Revision, confirmID, true)
-		if err != nil {
-			result.Message = "Saved. " + msg
-			return result, err
-		}
-		result.Applied = true
-		result.Message = "Saved. " + msg
-	} else {
-		result.Message = "Saved. TSLink is not running; the block applies when the daemon starts (tslink install or tslink serve)."
+	if auditErr := mcpaudit.RecordChange(ctx, regPath, mcpaudit.Surface(ctx), blockActor(ctx), blocksNowFn(), mcpaudit.Change{Action: action, App: app, Subject: auditSubject}); auditErr != nil {
+		result.AuditWarning = auditErr.Error()
 	}
-	return result, nil
+	var err error
+	result.Applied, result.Message, err = confirmSavedPolicy(change.Revision, confirmID, result.DaemonRunning)
+	return result, err
+}
+
+// confirmSavedPolicy reports a saved policy write: confirmed applied by the
+// running daemon, pending, or waiting for the daemon to start.
+func confirmSavedPolicy(revision uint64, confirmID string, daemonRunning bool) (applied bool, message string, err error) {
+	if !daemonRunning {
+		return false, "Saved. TSLink is not running; the change applies when the daemon starts (tslink install or tslink serve).", nil
+	}
+	msg, err := confirmPolicyWrite(revision, confirmID, true)
+	return err == nil, "Saved. " + msg, err
 }
 
 func isolateContext(ctx context.Context, regPath string, args isolateArguments) (BlockWriteResult, error) {
@@ -233,7 +231,7 @@ func isolateContext(ctx context.Context, regPath string, args isolateArguments) 
 	if change.Block != nil {
 		blockID = change.Block.ID
 	}
-	return writeBlock(ctx, regPath, "isolate", change, outcome, blockID, false, args.Principal)
+	return writeBlock(ctx, regPath, "isolate", change, outcome, blockID, args.Principal)
 }
 
 func freezeContext(ctx context.Context, regPath string, args freezeArguments) (BlockWriteResult, error) {
@@ -273,16 +271,17 @@ func freezeContext(ctx context.Context, regPath string, args freezeArguments) (B
 	if args.All {
 		subject = "all"
 	}
-	return writeBlock(ctx, regPath, "freeze", change, outcome, blockID, false, subject)
+	return writeBlock(ctx, regPath, "freeze", change, outcome, blockID, subject)
 }
 
 func unblockContext(ctx context.Context, regPath string, args unblockArguments) (BlockWriteResult, error) {
 	if err := authorizeUnblock(ctx); err != nil {
 		return BlockWriteResult{}, err
 	}
-	now := blocksNowFn()
-	changeRec := mcpaudit.Change{Action: "unblock", Subject: args.ID}
-	if err := mcpaudit.RecordChange(ctx, regPath, mcpaudit.Surface(ctx), blockActor(ctx), now, changeRec); err != nil {
+	// Audit asymmetry: a stop is never held back by the audit journal, but
+	// lifting one is refused unless its intent is on disk first.
+	intent := mcpaudit.Change{Action: "unblock", Subject: args.ID}
+	if err := mcpaudit.RecordIntent(ctx, regPath, mcpaudit.Surface(ctx), blockActor(ctx), blocksNowFn(), intent); err != nil {
 		return BlockWriteResult{}, err
 	}
 	var change registry.PolicyChange
@@ -296,7 +295,7 @@ func unblockContext(ctx context.Context, regPath string, args unblockArguments) 
 	if err != nil {
 		return BlockWriteResult{}, blocksErrorHints(err)
 	}
-	return writeBlock(ctx, regPath, "unblock", change, outcome, "", true, args.ID) // audit recorded above
+	return writeBlock(ctx, regPath, "unblock", change, outcome, "", args.ID)
 }
 
 func blocksErrorHints(err error) error {
@@ -452,7 +451,7 @@ func init() {
 			return nil
 		},
 	}
-	group.AddCommand(list)
+	group.AddCommand(list, denyPortsCommand())
 
 	rootCmd.AddCommand(isolate, freeze, unblock, group)
 
@@ -498,13 +497,13 @@ func init() {
 				"A running daemon without the blocks capability refuses the write (daemon_upgrade_required).",
 			InputSchema: objectSchema(map[string]any{
 				"principal": map[string]any{"type": "string", "minLength": 1},
-				"apps": stringArraySchema(), "pools": stringArraySchema(),
+				"apps":      stringArraySchema(), "pools": stringArraySchema(),
 				"all": map[string]any{"type": "boolean"}, "for": map[string]any{"type": "string"}, "reason": map[string]any{"type": "string", "minLength": 1},
 			}, "principal", "reason"),
 			OutputSchema: writeOutputSchema,
 		},
 		mcpToolDefinition{
-			Name: "freeze",
+			Name:        "freeze",
 			Description: "Freeze every caller in an app scope. Needs a non-empty reason. App-operator may act only within its apps; pool and all scopes need the owner.",
 			InputSchema: objectSchema(map[string]any{
 				"apps": scopeSchema["apps"], "pools": scopeSchema["pools"],

@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/anydoor7/tslink/internal/callerpolicy"
+	"github.com/anydoor7/tslink/internal/mcpaudit"
 	"github.com/anydoor7/tslink/internal/mcpscope"
 	"github.com/anydoor7/tslink/internal/output"
 	"github.com/anydoor7/tslink/internal/registry"
@@ -204,20 +209,33 @@ func TestConfirmPolicyWriteDaemonReplacementPending(t *testing.T) {
 	wantCode(t, err, codeBlockPendingApply, output.ExitError)
 }
 
-func TestConfirmPolicyWriteStaleInstanceIDError(t *testing.T) {
-	regPath := blocksFixture(t)
-	result, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})
-	if err != nil || result.Block == nil {
-		t.Fatal(err)
-	}
-	installConfirmFakes(t, regPath, &confirmFakes{
-		liveErr: errors.New("process 1 is not tslink"),
-		snapshots: []*tsRuntime.Snapshot{
-			{DaemonInstanceID: "pid:1/start:1", PolicyAppliedRevision: result.Revision},
+// The block is saved before confirmation starts: a daemon that cannot be
+// identified, or a snapshot that cannot be read, is uncertain liveness and
+// ends as block_pending_apply ("saved"), never as an error that claims
+// nothing was written.
+func TestConfirmPolicyWriteUncertainLivenessIsPending(t *testing.T) {
+	for name, fakes := range map[string]func(uint64) *confirmFakes{
+		"unidentifiable daemon": func(rev uint64) *confirmFakes {
+			return &confirmFakes{liveErr: errors.New("process 1 is not tslink"), snapshots: []*tsRuntime.Snapshot{{DaemonInstanceID: "pid:1/start:1", PolicyAppliedRevision: rev}}}
 		},
-	})
-	_, err = confirmPolicyWrite(result.Revision, result.Block.ID, true)
-	wantCode(t, err, codeDaemonCapabilityUnverified, output.ExitError)
+		"unreadable snapshot": func(uint64) *confirmFakes {
+			return &confirmFakes{liveID: "pid:1/start:1", snapErr: errors.New("unexpected end of JSON input")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			regPath := blocksFixture(t)
+			result, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})
+			if err != nil || result.Block == nil {
+				t.Fatal(err)
+			}
+			installConfirmFakes(t, regPath, fakes(result.Revision))
+			_, err = confirmPolicyWrite(result.Revision, result.Block.ID, true)
+			wantCode(t, err, codeBlockPendingApply, output.ExitError)
+			if exists, err := blockExistsInRegistry(result.Block.ID); err != nil || !exists {
+				t.Fatalf("block saved = %v, %v", exists, err)
+			}
+		})
+	}
 }
 
 func TestConfirmPolicyWriteSuperseded(t *testing.T) {
@@ -275,5 +293,169 @@ func TestFreezeAllRequiresOwnerContext(t *testing.T) {
 func TestBlocksCapabilityAdvertised(t *testing.T) {
 	if !slices.Contains(callerpolicy.Capabilities(), callerpolicy.CapabilityBlocks) {
 		t.Fatalf("capabilities %v missing blocks", callerpolicy.Capabilities())
+	}
+}
+
+// unblock lifts a block only after its intent is in the audit journal: the
+// journal holds the intent before the completion, and the block is gone.
+func TestUnblockRecordsIntentBeforeRemoving(t *testing.T) {
+	regPath := blocksFixture(t)
+	added, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})
+	if err != nil || added.Block == nil {
+		t.Fatal(err)
+	}
+	journal := mcpaudit.Journal{Path: filepath.Join(filepath.Dir(regPath), "mcp-audit.json")}
+	before, _ := journal.Read()
+	result, err := unblockContext(context.Background(), regPath, unblockArguments{ID: added.Block.ID})
+	if err != nil || !result.Changed || result.Revision <= added.Revision {
+		t.Fatalf("unblock = %+v, %v", result, err)
+	}
+	if exists, err := blockExistsInRegistry(added.Block.ID); err != nil || exists {
+		t.Fatalf("block still stored after unblock: %v, %v", exists, err)
+	}
+	entries, err := journal.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phases []string
+	for _, e := range entries[len(before):] {
+		if e.Tool == "unblock" {
+			phases = append(phases, e.Phase)
+		}
+	}
+	if !slices.Equal(phases, []string{"intent", "completion"}) {
+		t.Fatalf("unblock audit phases %v, want intent then completion", phases)
+	}
+}
+
+// Audit asymmetry: when the intent cannot be journaled the block stays,
+// while a stop with the same broken journal is still saved (with a warning).
+func TestUnblockRefusedWhenItsIntentCannotBeAudited(t *testing.T) {
+	regPath := blocksFixture(t)
+	added, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{"web"}, Reason: "test"})
+	if err != nil || added.Block == nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(filepath.Dir(regPath), "mcp-audit.json")
+	if err := os.RemoveAll(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(journalPath, 0o700); err != nil { // a journal that cannot be written
+		t.Fatal(err)
+	}
+	if _, err := unblockContext(context.Background(), regPath, unblockArguments{ID: added.Block.ID}); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("unblock with a broken audit journal = %v, want a refusal", err)
+	}
+	if exists, err := blockExistsInRegistry(added.Block.ID); err != nil || !exists {
+		t.Fatalf("block lifted without an audit intent: %v, %v", exists, err)
+	}
+	stop, err := freezeContext(context.Background(), regPath, freezeArguments{Apps: []string{"docs"}, Reason: "stop"})
+	if err != nil || !stop.Changed || stop.AuditWarning == "" {
+		t.Fatalf("freeze with a broken audit journal = %+v, %v, want saved with a warning", stop, err)
+	}
+}
+
+// Two owners lifting blocks at once: each block is removed exactly once,
+// the other unblock of the same id is not found, and nothing else changes.
+func TestConcurrentUnblock(t *testing.T) {
+	regPath := blocksFixture(t)
+	var ids []string
+	for _, app := range []string{"web", "docs"} {
+		r, err := isolateContext(context.Background(), regPath, isolateArguments{Principal: "tag:agent", Apps: []string{app}, Reason: "test"})
+		if err != nil || r.Block == nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.Block.ID)
+	}
+	keep, err := freezeContext(context.Background(), regPath, freezeArguments{Apps: []string{"web"}, Reason: "keep"})
+	if err != nil || keep.Block == nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		id      string
+		changed bool
+		err     error
+	}
+	results := make(chan outcome, 4)
+	var wg sync.WaitGroup
+	for _, id := range []string{ids[0], ids[0], ids[1], ids[1]} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := unblockContext(context.Background(), regPath, unblockArguments{ID: id})
+			results <- outcome{id, r.Changed, err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	removed := map[string]int{}
+	for r := range results {
+		switch {
+		case r.err == nil && r.changed:
+			removed[r.id]++
+		case r.err != nil:
+			var coded registry.CodedError
+			if !errors.As(r.err, &coded) || coded.Code != "block_not_found" {
+				t.Fatalf("unblock %s: %v, want block_not_found for the losing call", r.id, r.err)
+			}
+		default:
+			t.Fatalf("unblock %s reported no change and no error", r.id)
+		}
+	}
+	if removed[ids[0]] != 1 || removed[ids[1]] != 1 {
+		t.Fatalf("removals %v, want each block removed exactly once", removed)
+	}
+	reg, _, err := registry.LoadForRuntime(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Blocks) != 1 || reg.Blocks[0].ID != keep.Block.ID {
+		t.Fatalf("blocks after concurrent unblock = %+v, want only %s", reg.Blocks, keep.Block.ID)
+	}
+}
+
+// deny-ports: a registered target on a listed port refuses the write;
+// otherwise the list is stored, read back, and clearing it (a widening)
+// needs its audit intent first.
+func TestBlocksDenyPorts(t *testing.T) {
+	regPath := blocksFixture(t)
+	if _, err := setDenyPorts(context.Background(), regPath, []int{3000}); err == nil || !strings.Contains(err.Error(), "change the target first") {
+		t.Fatalf("deny of a registered target's port = %v, want refusal", err)
+	}
+	data, err := runBlocksRoot(t, "blocks", "deny-ports", "7000", "7001", "7000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data["changed"] != true || fmt.Sprint(data["upstream_deny_ports"]) != "[7000 7001]" {
+		t.Fatalf("set = %v", data)
+	}
+	data, err = runBlocksRoot(t, "blocks", "deny-ports")
+	if err != nil || fmt.Sprint(data["upstream_deny_ports"]) != "[7000 7001]" {
+		t.Fatalf("show = %v, %v", data, err)
+	}
+	journalPath := filepath.Join(filepath.Dir(regPath), "mcp-audit.json")
+	if err := os.RemoveAll(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(journalPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setDenyPorts(context.Background(), regPath, nil); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("clear with a broken audit journal = %v, want refusal", err)
+	}
+	if ports, _ := storedDenyPorts(regPath); !slices.Equal(ports, []int{7000, 7001}) {
+		t.Fatalf("ports after refused clear = %v", ports)
+	}
+	if r, err := setDenyPorts(context.Background(), regPath, []int{7000, 7001, 7002}); err != nil || !r.Changed || r.AuditWarning == "" {
+		t.Fatalf("narrowing with a broken journal = %+v, %v, want saved with a warning", r, err)
+	}
+	if err := os.Remove(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runBlocksRoot(t, "blocks", "deny-ports", "--clear"); err != nil {
+		t.Fatal(err)
+	}
+	if ports, _ := storedDenyPorts(regPath); len(ports) != 0 {
+		t.Fatalf("ports after clear = %v", ports)
 	}
 }

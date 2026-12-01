@@ -185,7 +185,7 @@ var table = []Code{
 	{"daemon_capability_unverified", ExitError, Command, "the running daemon or its runtime snapshot could not be verified; nothing was written"},
 	{"block_not_found", ExitNotFound, Command, "no such block id in the registry"},
 	{"invalid_block", ExitUsage, Command, "a new isolate or freeze block failed validation"},
-	{"block_pending_apply", ExitError, Command, "the block was saved but the running daemon has not finished applying the revision within the CLI wait"},
+	{"block_pending_apply", ExitError, Command, "the change was saved but the running daemon has not confirmed applying its revision within the CLI wait"},
 	{"block_superseded", ExitError, Command, "the block was removed by a later change before confirmation finished"},
 	{"ack_widen_required", ExitUsage, Command, "a caller-policy change that widens access (legacy mode, forgetting a machine node) needs the owner's --ack-widen"},
 }

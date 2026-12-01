@@ -1233,6 +1233,26 @@
       ]
     },
     {
+      "path": "tslink blocks deny-ports",
+      "short": "Show or replace the upstream ports TSLink never dials",
+      "flags": [
+        {
+          "name": "clear",
+          "type": "bool",
+          "default": "false",
+          "scope": "local",
+          "usage": "Remove every denied port"
+        },
+        {
+          "name": "json",
+          "type": "bool",
+          "default": "false",
+          "scope": "inherited",
+          "usage": "Output as JSON"
+        }
+      ]
+    },
+    {
       "path": "tslink blocks list",
       "short": "Show every block, its scope and state",
       "flags": [
@@ -4427,7 +4447,7 @@
     },
     "block_pending_apply": {
       "exit_code": 1,
-      "description": "the block was saved but the running daemon has not finished applying the revision within the CLI wait"
+      "description": "the change was saved but the running daemon has not confirmed applying its revision within the CLI wait"
     },
     "block_superseded": {
       "exit_code": 1,

@@ -475,7 +475,7 @@ func mcpProject(tool string, data any, scope mcpscope.Scope) (any, error) {
 		}
 		out := BlocksListResult{Blocks: []BlockView{}}
 		for _, block := range v.Blocks {
-			if block.Scope.All || scope.Inventory {
+			if block.Scope.All {
 				out.Blocks = append(out.Blocks, block)
 				continue
 			}

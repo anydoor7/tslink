@@ -27,6 +27,9 @@ type gateFakes struct {
 	lockCalled bool
 }
 
+// gateFakesMu orders lockCalled for writes that run the gate concurrently.
+var gateFakesMu sync.Mutex
+
 func installGateFakes(t *testing.T, f *gateFakes) {
 	t.Helper()
 	dir := t.TempDir()
@@ -36,7 +39,9 @@ func installGateFakes(t *testing.T, f *gateFakes) {
 	})
 	capabilityGatePIDPathFn = func() (string, error) { return filepath.Join(dir, "tslink.pid"), nil }
 	capabilityGatePIDLockFn = func(path string, fn func() error) error {
+		gateFakesMu.Lock()
 		f.lockCalled = true
+		gateFakesMu.Unlock()
 		return daemon.WithPIDLock(path, fn)
 	}
 	capabilityGateProvenStoppedFn = func(string) bool { return f.stopped }

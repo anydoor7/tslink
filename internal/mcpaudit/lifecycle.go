@@ -48,17 +48,35 @@ func RecordChange(ctx context.Context, registryPath, surface, actor string, at t
 		*collector = append(*collector, change)
 		return nil
 	}
+	if err := recordLifecycle(ctx, registryPath, surface, actor, at, change, "completion", "ok"); err != nil {
+		return fmt.Errorf("change committed but audit receipt unavailable: %w", err)
+	}
+	return nil
+}
+
+// RecordIntent journals a change before it is made, for a change that must
+// not happen unaudited (unblock): on failure nothing may be changed. Under
+// MCP the tool's intent receipt was already written before dispatch and the
+// change joins its completion receipt.
+func RecordIntent(ctx context.Context, registryPath, surface, actor string, at time.Time, change Change) error {
+	if _, ok := ctx.Value(changesKey{}).(*[]Change); ok {
+		return nil
+	}
+	if err := recordLifecycle(ctx, registryPath, surface, actor, at, change, "intent", "started"); err != nil {
+		return fmt.Errorf("audit intent unavailable; nothing was changed: %w", err)
+	}
+	return nil
+}
+
+func recordLifecycle(ctx context.Context, registryPath, surface, actor string, at time.Time, change Change, phase, result string) error {
 	entry := Entry{Kind: "lifecycle", ID: rand.Text(), Time: at.UTC(), Surface: surface,
-		Principal: actor, Phase: "completion", Tool: change.Action, Apps: []string{change.App},
-		Result: "ok", Changes: []Change{change}}
+		Principal: actor, Phase: phase, Tool: change.Action, Apps: []string{change.App},
+		Result: result, Changes: []Change{change}}
 	if s, ok := mcpscope.FromContext(ctx); ok {
 		entry.Identity, entry.Principal, entry.Role = s.Identity, s.Who, s.Scope.Role
 		entry.Capabilities, entry.ScopeExpiresAt = s.Scope, s.ExpiresAt
 	}
-	if err := (Journal{Path: filepath.Join(filepath.Dir(registryPath), "mcp-audit.json")}).Record(context.WithoutCancel(ctx), entry); err != nil {
-		return fmt.Errorf("change committed but audit receipt unavailable: %w", err)
-	}
-	return nil
+	return (Journal{Path: filepath.Join(filepath.Dir(registryPath), "mcp-audit.json")}).Record(context.WithoutCancel(ctx), entry)
 }
 
 func LocalActor() string {
