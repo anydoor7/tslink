@@ -51,7 +51,7 @@ internal/daemon/ PID/supervision
 | Document | Scope |
 |---|---|
 | [cmd/CONTRACT.md](cmd/CONTRACT.md) | Commands, `--json`, Funnel, install/launchctl, MCP |
-| [internal/server/CONTRACT.md](internal/server/CONTRACT.md) | Gateway, probes, HTTP limits, SSE |
+| [internal/server/CONTRACT.md](internal/server/CONTRACT.md) | Gateway, probes, HTTP limits, gzip, SSE |
 | [internal/credentials/CONTRACT.md](internal/credentials/CONTRACT.md) | Tiers, Keychain, locks |
 | [internal/registry/CONTRACT.md](internal/registry/CONTRACT.md) | `grantAccess`, `request_limits`, errors |
 | [internal/daemon/CONTRACT.md](internal/daemon/CONTRACT.md) | Supervision, autostart |

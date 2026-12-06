@@ -39,11 +39,15 @@ func mustReverseProxy(t *testing.T, target string, localClient *LocalClient) *ht
 	if err != nil {
 		t.Fatalf("NewProxyHandler() error = %v", err)
 	}
-	rp, ok := h.(*httputil.ReverseProxy)
-	if !ok {
-		t.Fatalf("handler type = %T, want *httputil.ReverseProxy", h)
+	switch v := h.(type) {
+	case *httputil.ReverseProxy:
+		return v
+	case *proxyHandler:
+		return v.proxy
+	default:
+		t.Fatalf("handler type = %T, want *httputil.ReverseProxy or *proxyHandler", h)
+		return nil
 	}
-	return rp
 }
 
 func TestNewProxyHandler_ValidTarget(t *testing.T) {

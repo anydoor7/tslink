@@ -26,11 +26,18 @@ type GatewayProxyOptions struct {
 
 type gatewayProxy struct {
 	proxy     *httputil.ReverseProxy
+	handler   http.Handler
 	transport *http.Transport
 }
 
-func (p *gatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.proxy.ServeHTTP(w, r) }
-func (p *gatewayProxy) Close() error                                     { p.transport.CloseIdleConnections(); return nil }
+func (p *gatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if p.handler != nil {
+		p.handler.ServeHTTP(w, r)
+		return
+	}
+	p.proxy.ServeHTTP(w, r)
+}
+func (p *gatewayProxy) Close() error { p.transport.CloseIdleConnections(); return nil }
 
 // Reserved for gateway credentials. App cookies otherwise retain their names;
 // ports separate browser origins but do not provide cookie isolation.

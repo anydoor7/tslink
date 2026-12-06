@@ -25,6 +25,7 @@ This index records the people sharing lifecycle implementation and regression te
 > **Next**: `recipe_proxy_test.go` and `proxy_preserve_host_test.go`.
 > **Boundary**: Server architecture is described in the repository `AGENTS.md`.
 
+- `proxy_gzip.go`, `proxy_gzip_test.go`: transparent on-demand reverse-proxy gzip (`>=512B` probe, RFC 9110 `Accept-Encoding` `q=0`, SSE/WS/Range/204/304/binary bypass, `Vary`/`Content-Length`/weak `ETag`, `Flusher`/`Hijacker`/`Unwrap`, abort-safe pooled writers).
 - `recipe_proxy_test.go`: real `NewProxyHandler` headers and Host/Origin-sensitive catalog settings; optional receipts for disposable upstream consumer validation.
 
 This index covers the recipe integration tests. The repository AGENTS.md describes the server architecture.

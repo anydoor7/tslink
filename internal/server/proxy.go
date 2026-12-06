@@ -209,10 +209,11 @@ func NewProxyHandlerWithOptions(target string, identity *IdentityResolver, optio
 		},
 	}
 	if options.Gateway != nil {
-		return &gatewayProxy{proxy: proxy, transport: transport}, nil
+		return &gatewayProxy{proxy: proxy, handler: proxyGzipMiddleware(proxy), transport: transport}, nil
 	}
+	compressed := &proxyHandler{proxy: proxy, handler: proxyGzipMiddleware(proxy)}
 	if !options.PreserveHost {
-		return proxy, nil
+		return compressed, nil
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var host string
@@ -224,8 +225,17 @@ func NewProxyHandlerWithOptions(target string, identity *IdentityResolver, optio
 			http.Error(w, "canonical_host_unavailable: node's canonical external name is unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), canonicalProxyHostKey{}, host)))
+		compressed.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), canonicalProxyHostKey{}, host)))
 	}), nil
+}
+
+type proxyHandler struct {
+	proxy   *httputil.ReverseProxy
+	handler http.Handler
+}
+
+func (p *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.handler.ServeHTTP(w, r)
 }
 
 // stripIdentityHeaders removes every inbound header in a namespace TSLink
