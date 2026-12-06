@@ -165,7 +165,7 @@ func Manifest() CLIManifest {
 		SupportedPlatforms:    SupportedManifestPlatforms(),
 		RegistrySchemaVersion: registry.AgentRegistrySchemaVersion,
 		Toolchain: ToolchainInfo{
-			MinimumGoVersion: "1.27.1",
+			MinimumGoVersion: "1.27.3",
 		},
 		ExitCodes: map[string]int{
 			"success":   output.ExitSuccess,

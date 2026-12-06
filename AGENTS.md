@@ -10,7 +10,7 @@ Private Tailscale gateway: local HTTP/file/TCP via embedded **tsnet** nodes, reg
 
 Default persistent home gateway; PortalOnly opt-in. Access via `grantAccess` + locked registry mutation; no allow-only success, blind unknown-POST retries, or member-only permanent grants; device guests may use `never` with ack. First owner bootstrap uses untagged gateway self identity only. Docs English in repo; homepage i18n under `docs/README.<lang>.md`.
 
-**Pinned deps:** `tailscale.com v1.104.1`, `client/tailscale/v2 v2.11.0`, `go-keyring v0.2.8`, `staticcheck@v0.8.2`; Go ≥1.27.1, toolchain 1.27.4.
+**Pinned deps:** `tailscale.com v1.104.5`, `client/tailscale/v2 v2.12.0`, `go-keyring v0.2.8`, `staticcheck@v0.8.2`; Go ≥1.27.3, toolchain 1.27.4.
 
 ## Build & test
 

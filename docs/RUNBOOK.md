@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Go **1.27.1+**; builds prefer **go1.27.4** via `go.mod` toolchain (see decisions ledger for CVE notes).
+- Go **1.27.3+**; builds prefer **go1.27.4** via `go.mod` toolchain (see decisions ledger for CVE notes).
 - macOS 13+ for supported Go darwin builds.
 - Tailscale account; optional admin token/OAuth for Tier 2 durable installs.
 

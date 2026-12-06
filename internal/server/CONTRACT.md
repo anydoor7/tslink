@@ -46,7 +46,7 @@ Normative: [CONTRACT-clock.md](CONTRACT-clock.md) (capture rule, 2030 test clock
 ## Caller policy
 
 - Rules, blocks, route pools: [../callerpolicy/CONTRACT.md](../callerpolicy/CONTRACT.md).
-- `runtime.json` `capabilities` lists only initialized enforcement: `callers` in this build.
+- `runtime.json` `capabilities`: `callers`, `blocks`, `upstream_deny` (only initialized enforcement).
 - Rules-mode services pass `caller_gate.go` on app node and gateway alike; rule edits never restart nodes/routes (mode toggle does). Admitted requests (HTTP/1, HTTP/2, SSE, upgrade) stay tracked (`conn_track.go`) and end on revoke/expiry. `X-TSLink-*` headers go only to local upstreams.
 
 ## SSE / MCP events stream
