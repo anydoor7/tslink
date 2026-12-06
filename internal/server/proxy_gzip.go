@@ -66,7 +66,7 @@ func isUpgradeRequest(h http.Header) bool {
 
 // acceptsGzip evaluates RFC 9110 §12.5.3 Accept-Encoding negotiation for gzip
 // (including x-gzip). An explicit gzip/x-gzip entry overrides wildcard "*";
-// any explicit q=0 denies gzip, and malformed q-values fail closed.
+// any explicit q=0 or malformed parameter on gzip/x-gzip/"*" fails closed.
 func acceptsGzip(h http.Header) bool {
 	values := h.Values("Accept-Encoding")
 	if len(values) == 0 {
@@ -81,7 +81,7 @@ func acceptsGzip(h http.Header) bool {
 		wildcardDenied  bool
 	)
 	for _, raw := range values {
-		for _, item := range strings.Split(raw, ",") {
+		for item := range strings.SplitSeq(raw, ",") {
 			item = strings.TrimSpace(item)
 			if item == "" {
 				continue
@@ -92,23 +92,20 @@ func acceptsGzip(h http.Header) bool {
 				continue
 			}
 			q := 1.0
+			valid := true
 			if hasParams {
-				parsed, ok := parseAcceptEncodingQ(params)
-				if !ok {
-					continue
-				}
-				q = parsed
+				q, valid = parseAcceptEncodingQ(params)
 			}
 			if coding == "*" {
 				wildcardSeen = true
-				if q == 0 {
+				if !valid || q == 0 {
 					wildcardDenied = true
 				} else {
 					wildcardAllowed = true
 				}
 			} else {
 				explicitSeen = true
-				if q == 0 {
+				if !valid || q == 0 {
 					explicitDenied = true
 				} else {
 					explicitAllowed = true
@@ -125,20 +122,23 @@ func acceptsGzip(h http.Header) bool {
 	return false
 }
 
+// parseAcceptEncodingQ parses RFC 9110 §12.5.3 weight parameters (;q=<qvalue>).
+// Missing "=", non-q parameters, duplicate q parameters, or invalid qvalues
+// fail closed.
 func parseAcceptEncodingQ(params string) (float64, bool) {
 	seenQ := false
 	q := 1.0
-	for _, part := range strings.Split(params, ";") {
+	for part := range strings.SplitSeq(params, ";") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
 		k, v, ok := strings.Cut(part, "=")
 		if !ok {
-			continue
+			return 0, false
 		}
 		if !strings.EqualFold(strings.TrimSpace(k), "q") {
-			continue
+			return 0, false
 		}
 		if seenQ {
 			return 0, false
@@ -149,6 +149,9 @@ func parseAcceptEncodingQ(params string) (float64, bool) {
 		}
 		q = parsed
 		seenQ = true
+	}
+	if !seenQ {
+		return 0, false
 	}
 	return q, true
 }
@@ -218,8 +221,6 @@ func isCompressibleContentType(raw string) bool {
 		"application/x-javascript",
 		"application/ecmascript",
 		"application/xml",
-		"application/x-ndjson",
-		"application/jsonl",
 		"application/graphql",
 		"application/x-www-form-urlencoded",
 		"application/wasm",
@@ -233,7 +234,7 @@ func isCompressibleContentType(raw string) bool {
 
 func headerHasToken(h http.Header, key, want string) bool {
 	for _, raw := range h.Values(key) {
-		for _, tok := range strings.Split(raw, ",") {
+		for tok := range strings.SplitSeq(raw, ",") {
 			if strings.EqualFold(strings.TrimSpace(tok), want) {
 				return true
 			}
@@ -244,7 +245,7 @@ func headerHasToken(h http.Header, key, want string) bool {
 
 func headerHasDirective(h http.Header, key, want string) bool {
 	for _, raw := range h.Values(key) {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			dir, _, _ := strings.Cut(part, "=")
 			if strings.EqualFold(strings.TrimSpace(dir), want) {
 				return true
@@ -257,7 +258,7 @@ func headerHasDirective(h http.Header, key, want string) bool {
 func ensureVaryAcceptEncoding(h http.Header) {
 	vals := h.Values("Vary")
 	for _, raw := range vals {
-		for _, tok := range strings.Split(raw, ",") {
+		for tok := range strings.SplitSeq(raw, ",") {
 			tok = strings.TrimSpace(tok)
 			if strings.EqualFold(tok, "Accept-Encoding") || tok == "*" {
 				return
@@ -286,6 +287,9 @@ func canCompressResponseHeaders(status int, h http.Header) (eligible, knownLarge
 		return false, false, false
 	}
 	if strings.TrimSpace(h.Get("Content-Range")) != "" {
+		return false, false, false
+	}
+	if strings.TrimSpace(h.Get("Trailer")) != "" || len(h["Trailer"]) > 0 {
 		return false, false, false
 	}
 	if headerHasDirective(h, "Cache-Control", "no-transform") {
@@ -483,9 +487,12 @@ func (grw *gzipResponseWriter) Unwrap() http.ResponseWriter {
 }
 
 // release finishes buffered or compressed output on normal handler completion.
-// When the handler panicked (e.g. ReverseProxy's http.ErrAbortHandler), it
-// returns the pooled writer without emitting a gzip trailer so truncated
-// responses are never forged into valid gzip streams.
+// When the handler panicked (e.g. ReverseProxy's http.ErrAbortHandler):
+//   - If still buffering, forward the pending status code (without body bytes)
+//     so outer access logging/event middleware records the real upstream status
+//     (e.g. 5xx) rather than an implicit 200.
+//   - If compressing, return the pooled writer without emitting a gzip trailer
+//     so truncated responses are never forged into valid gzip streams.
 func (grw *gzipResponseWriter) release(completed bool) {
 	if completed {
 		switch grw.state {
@@ -496,6 +503,9 @@ func (grw *gzipResponseWriter) release(completed bool) {
 				_ = grw.gz.Close()
 			}
 		}
+	} else if grw.state == gzipStateBuffering {
+		grw.state = gzipStatePassthrough
+		grw.w.WriteHeader(grw.status)
 	}
 	if grw.gz != nil {
 		grw.gz.Reset(io.Discard)

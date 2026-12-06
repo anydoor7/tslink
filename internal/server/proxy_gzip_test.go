@@ -143,6 +143,12 @@ func TestProxyGzip_AcceptEncodingNegotiation(t *testing.T) {
 		{"wildcard_q0", []string{"*;q=0"}, false},
 		{"br_only", []string{"br, deflate"}, false},
 		{"invalid_q", []string{"gzip;q=invalid"}, false},
+		{"wildcard_with_invalid_gzip_q", []string{"*, gzip;q=invalid"}, false},
+		{"wildcard_with_overlong_gzip_q0", []string{"*, gzip;q=0.0000"}, false},
+		{"gzip_and_invalid_gzip_q", []string{"gzip, gzip;q=invalid"}, false},
+		{"gzip_bare_q_no_equals", []string{"gzip;q"}, false},
+		{"gzip_empty_param_only", []string{"gzip;"}, false},
+		{"wildcard_with_invalid_wildcard_q", []string{"*, *;q=invalid"}, false},
 		{"multi_header_accept", []string{"br", "gzip"}, true},
 		{"multi_header_reject", []string{"*", "gzip;q=0"}, false},
 	}
@@ -620,7 +626,7 @@ func TestProxyGzip_StreamingFlushSemantics(t *testing.T) {
 	t.Run("small_chunk_flush_commits_passthrough_without_stalling", func(t *testing.T) {
 		release := make(chan struct{})
 		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.Header().Set("Content-Type", "text/plain")
 			_, _ = io.WriteString(w, "{\"seq\":1}\n")
 			w.(http.Flusher).Flush()
 			<-release
@@ -959,6 +965,8 @@ func TestIsCompressibleContentTypeMatrix(t *testing.T) {
 		{"application/wasm", true},
 		{"text/event-stream", false},
 		{"text/event-stream; charset=utf-8", false},
+		{"application/x-ndjson", false},
+		{"application/jsonl", false},
 		{"image/png", false},
 		{"image/jpeg", false},
 		{"image/webp", false},
@@ -1032,4 +1040,73 @@ func TestProxyGzip_FlushUnwrapsThroughNonFlusherMiddleware(t *testing.T) {
 		t.Fatalf("SSE through Unwrap-only middleware = %q err=%v, want hello", first, err)
 	}
 	close(release)
+}
+
+func TestProxyGzip_BufferingAbortPreservesUpstreamStatus(t *testing.T) {
+	rec := httptest.NewRecorder()
+	outer := &responseWriter{ResponseWriter: rec, status: http.StatusOK}
+	h := proxyGzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":"partial"}`)
+		panic(http.ErrAbortHandler)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/fail", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		h.ServeHTTP(outer, req)
+	}()
+	if recovered != http.ErrAbortHandler {
+		t.Fatalf("recovered panic = %v, want http.ErrAbortHandler", recovered)
+	}
+	if outer.status != http.StatusInternalServerError {
+		t.Fatalf("outer recorded status = %d, want 500", outer.status)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("aborted buffering wrote %d body bytes, want 0", rec.Body.Len())
+	}
+}
+
+func TestProxyGzip_PredeclaredTrailerPassthrough(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Trailer", "X-Checksum")
+		w.WriteHeader(http.StatusOK)
+		w.Header().Set("X-Checksum", "sha256-empty")
+	}))
+	t.Cleanup(backend.Close)
+
+	proxy, err := NewProxyHandler(backend.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(proxy)
+	t.Cleanup(front.Close)
+
+	req, _ := http.NewRequest(http.MethodGet, front.URL+"/trailer", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := rawHTTPClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("body len = %d, want 0", len(body))
+	}
+	if got := resp.Header.Get("Content-Encoding"); got != "" {
+		t.Fatalf("Content-Encoding = %q, want empty", got)
+	}
+	if got := resp.Header.Get("X-Checksum"); got != "" {
+		t.Fatalf("X-Checksum leaked into initial headers: %q", got)
+	}
+	if got := resp.Trailer.Get("X-Checksum"); got != "sha256-empty" {
+		t.Fatalf("Trailer X-Checksum = %q, want sha256-empty", got)
+	}
 }

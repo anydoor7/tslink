@@ -25,7 +25,7 @@
 ## HTTP request limits & proxy gzip
 
 - Limits: **32 MiB** upload cap, **10s** header timeout, **30s** upload read **inactivity** (no total duration cap; backend backpressure excluded), **60s** keep-alive idle; per-service `request_limits`/flags override (`unlimited` needs ack); response streams/downloads **uncapped** (`docs/sharing.md`).
-- Transparent proxy gzip (`proxy_gzip.go`): on-demand gzip for `>= 512B` compressible MIME (excl. `text/event-stream` & binary/pre-compressed) when `Accept-Encoding` allows `gzip`/`x-gzip` (`q=0` respected), no upstream `Content-Encoding`/`Content-Range`/`no-transform`, not `1xx`/`204`/`206`/`304`, not `HEAD`/`CONNECT`/`Range`/Upgrade. Buffers `<= 512B` (early flush commits passthrough); sets `Content-Encoding: gzip` + deduped `Vary: Accept-Encoding`, strips `Content-Length`/`Accept-Ranges`, weakens strong `ETag` (`W/`), preserves `Flusher`/`Hijacker`/`Unwrap`, never forges trailer on abort.
+- Transparent proxy gzip (`proxy_gzip.go`): on-demand gzip for `>= 512B` compressible MIME (excl. `text/event-stream` & binary/pre-compressed) when `Accept-Encoding` allows `gzip`/`x-gzip` (`q=0`/malformed fail closed), no upstream `Content-Encoding`/`Content-Range`/`Trailer`/`no-transform`, not `1xx`/`204`/`206`/`304`, not `HEAD`/`CONNECT`/`Range`/Upgrade. Buffers `<= 512B` (early flush commits passthrough); sets `Content-Encoding: gzip` + deduped `Vary: Accept-Encoding`, strips `Content-Length`/`Accept-Ranges`, weakens strong `ETag` (`W/`), preserves `Flusher`/`Hijacker`/`Unwrap`, preserves buffered status and never forges trailer on abort.
 
 ## Hot-reload and nodes
 
