@@ -8,8 +8,8 @@ whole control plane. Tailscale still controls which devices can reach the node.
 
 | Role | Capabilities | App boundary |
 |---|---|---|
-| `viewer` | `list`, `status`, `health`, `doctor`, `url`, `tags_list`, `access_explain`, `access_log`, `access_summary`, `people_list`; static `recipe_list` and `template_list` catalogs | Explicit `apps`, or explicit `inventory: true` for all app inventory |
-| `app-operator` | Viewer capabilities plus `app_restart`, `people_grant`, `people_revoke`, person `extend` | Listed apps only; a positive `max_duration` is required |
+| `viewer` | `list`, `status`, `health`, `doctor`, `url`, `tags_list`, `access_explain`, `access_log`, `access_summary`, `people_list`, `callers_list`; static `recipe_list` and `template_list` catalogs | Explicit `apps`, or explicit `inventory: true` for all app inventory |
+| `app-operator` | Viewer capabilities plus `app_restart`, `people_grant`, `people_revoke`, person `extend`, `callers_clear`, `blocks_list`, `isolate`, `freeze` | Listed apps only; a positive `max_duration` is required |
 | `people-manager` | Viewer capabilities plus `people_grant`, `people_revoke`, person `extend`, and owner-approved `requests_list`/`requests_approve`/`requests_deny` | Listed apps only; a positive `max_duration` is required |
 | `owner` | Every shipped tool, including `mcp_audit` | Unrestricted; cannot carry app or duration restrictions |
 
@@ -67,7 +67,7 @@ roles in `tools/list` as its own output schema; owners keep the full schema.
 Each reduced result carries `withheld`, the owner fields this role may not see,
 and omits them. `services[].warnings` means per-service warnings were removed;
 for `list`, `services[].error.message` is replaced by a fixed placeholder and
-`services[].error.next` and `.provision` are removed.
+`services[].error.next` and `.provision` are removed. Reduced `callers_list` filters services to the role's apps, `blocks_list` returns only blocks covering `all` or an allowed app, and `access_explain` omits global `people` counters.
 
 Reduced `status` keeps `daemon_running` and `daemon_state` exactly as the owner
 sees them. `authorized_service_count` and each service's `authorized` flag are
