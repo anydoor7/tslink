@@ -7,13 +7,13 @@
     "url": "https://github.com/anydoor7/tslink",
     "source": "github"
   },
-  "version": "0.4.0",
+  "version": "0.5.0",
   "websiteUrl": "https://tslink.md",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/anydoor7/tslink/releases/download/v0.4.0/tslink-0.4.0-darwin-universal.mcpb",
-      "fileSha256": "43e71385de4ea7bbae6349ea44a4812a9c733e7d96d5a6113ae5b7a4fda28bdf",
+      "identifier": "https://github.com/anydoor7/tslink/releases/download/v0.5.0/tslink-0.5.0-darwin-universal.mcpb",
+      "fileSha256": "9d75dc5d2e76bb5d9044504dc89f1d394b29cdc42b90691ea968968fe81e28f8",
       "transport": {
         "type": "stdio"
       }
