@@ -81,9 +81,9 @@ type helloTrackingServer struct {
 
 const tsnetMirrorVersion = "v1.104.5"
 
-// ListenTLS mirrors tailscale.com tsnet.Server.ListenTLS (v1.104.5): same
-// preconditions, same tailnet listener, and a TLS config whose only content is
-// the node's certificate provider. Funnel listeners keep tsnet's own path.
+// ListenTLS mirrors tailscale.com tsnet.Server.ListenTLS (v1.104.5) with
+// ClientHello tracking and HTTP/2 ALPN ("h2", "http/1.1") via
+// newTailnetTLSConfig. Funnel listeners keep tsnet's own path.
 // tsnetMirrorVersion is the tailscale.com version this was copied from;
 // TestListenTLSMirrorMatchesTailscaleVersion fails when go.mod moves.
 func (s *helloTrackingServer) ListenTLS(network, addr string) (net.Listener, error) {
@@ -104,13 +104,13 @@ func (s *helloTrackingServer) ListenTLS(network, addr string) (net.Listener, err
 	if err != nil {
 		return nil, err
 	}
-	return newHelloTrackingTLSListener(ln, &tls.Config{GetCertificate: func(hi *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return newHelloTrackingTLSListener(ln, newTailnetTLSConfig(func(hi *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		lc, err := s.LocalClient()
 		if err != nil {
 			return nil, err
 		}
 		return lc.GetCertificate(hi)
-	}}), nil
+	})), nil
 }
 
 var newTSNetServerFn = newTSNetServer

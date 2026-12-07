@@ -342,6 +342,20 @@ type helloTrackingListener struct {
 	cfg *tls.Config
 }
 
+// tailnetTLSNextProtos advertises HTTP/2 with HTTP/1.1 fallback on outer
+// tailnet TLS listeners so Go's net/http Server.Serve enables HTTP/2
+// multiplexing while keeping HTTP/1.1 upgrades and legacy clients working.
+var tailnetTLSNextProtos = []string{"h2", "http/1.1"}
+
+// newTailnetTLSConfig builds the outer TLS configuration for
+// helloTrackingServer.ListenTLS.
+func newTailnetTLSConfig(getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *tls.Config {
+	return &tls.Config{
+		GetCertificate: getCertificate,
+		NextProtos:     append([]string(nil), tailnetTLSNextProtos...),
+	}
+}
+
 func newHelloTrackingTLSListener(inner net.Listener, cfg *tls.Config) net.Listener {
 	cfg = cfg.Clone()
 	prior := cfg.GetConfigForClient
