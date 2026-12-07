@@ -88,18 +88,6 @@ func (c *tailnetH2Chain) newTransport(forceH2 bool, disableCompression bool) *ht
 	}
 }
 
-func waitSlotsReleased(t *testing.T, limited *limitedListener, transports ...*http.Transport) {
-	t.Helper()
-	for _, tr := range transports {
-		if tr != nil {
-			tr.CloseIdleConnections()
-		}
-	}
-	testwait.Until(t, "all connection slots released", func() bool {
-		return len(limited.sem) == 0
-	})
-}
-
 // TestListenTLSUsesTailnetTLSConfig pins the production wiring in
 // helloTrackingServer.ListenTLS so removing NextProtos or bypassing
 // newTailnetTLSConfig fails immediately.
@@ -273,7 +261,7 @@ func TestTailnetTLSHTTP2NegotiationAndMultiplexing(t *testing.T) {
 		if got := chain.limited.handshakes.Succeeded.Load(); got != 1 {
 			t.Fatalf("handshakeMonitor.Succeeded = %d, want 1 for reused H2 connection", got)
 		}
-		waitSlotsReleased(t, chain.limited, tr)
+		uploadRelease(t, chain.limited, tr)
 	})
 
 	t.Run("http1_fallback_and_no_alpn", func(t *testing.T) {
@@ -310,7 +298,7 @@ func TestTailnetTLSHTTP2NegotiationAndMultiplexing(t *testing.T) {
 				if got := negotiatedProto(resp.TLS); got != tc.wantALPN {
 					t.Fatalf("NegotiatedProtocol = %q, want %q", got, tc.wantALPN)
 				}
-				waitSlotsReleased(t, chain.limited, tr)
+				uploadRelease(t, chain.limited, tr)
 			})
 		}
 	})
@@ -475,7 +463,7 @@ func TestTailnetTLSHTTP2WithProxyGzip(t *testing.T) {
 		}
 	})
 
-	waitSlotsReleased(t, chain.limited, tr)
+	uploadRelease(t, chain.limited, tr)
 }
 
 func TestTailnetTLSHTTP2SSEStreaming(t *testing.T) {
@@ -554,7 +542,7 @@ func TestTailnetTLSHTTP2SSEStreaming(t *testing.T) {
 	case <-time.After(testwait.Budget(t)):
 		t.Fatal("canceling HTTP/2 SSE stream did not propagate to backend")
 	}
-	waitSlotsReleased(t, chain.limited, tr)
+	uploadRelease(t, chain.limited, tr)
 }
 
 func TestTailnetTLSWebSocketFallbackOverHTTP1(t *testing.T) {
@@ -617,7 +605,7 @@ func TestTailnetTLSWebSocketFallbackOverHTTP1(t *testing.T) {
 				t.Fatalf("websocket echo = %q, want %q", string(got), "echo:ping-h2-listener")
 			}
 			_ = ws.Close(websocket.StatusNormalClosure, "")
-			waitSlotsReleased(t, chain.limited, tr)
+			uploadRelease(t, chain.limited, tr)
 		})
 	}
 }
@@ -663,7 +651,7 @@ func TestTailnetTLSHTTP2GatewayAndMCPPaths(t *testing.T) {
 		if resp.StatusCode != http.StatusNoContent || resp.ProtoMajor != 2 || negotiatedProto(resp.TLS) != "h2" {
 			t.Fatalf("gateway route response: status=%d proto=%s alpn=%q, want 204 HTTP/2 h2", resp.StatusCode, resp.Proto, negotiatedProto(resp.TLS))
 		}
-		waitSlotsReleased(t, limited, tr)
+		uploadRelease(t, limited, tr)
 	})
 
 	t.Run("mcp_controlplane_chain", func(t *testing.T) {
@@ -714,7 +702,7 @@ func TestTailnetTLSHTTP2GatewayAndMCPPaths(t *testing.T) {
 		if got := limited.handshakes.Succeeded.Load(); got != 1 {
 			t.Fatalf("mcp handshakeMonitor.Succeeded = %d, want 1", got)
 		}
-		waitSlotsReleased(t, limited, tr)
+		uploadRelease(t, limited, tr)
 	})
 }
 
@@ -752,7 +740,105 @@ func TestTailnetTLSHTTP2RequestLimitsBodyCap(t *testing.T) {
 	if okResp.StatusCode != http.StatusNoContent || okResp.ProtoMajor != 2 {
 		t.Fatalf("subsequent H2 upload: status=%d proto=%s, want 204 HTTP/2", okResp.StatusCode, okResp.Proto)
 	}
-	waitSlotsReleased(t, chain.limited, tr)
+	uploadRelease(t, chain.limited, tr)
+}
+
+// TestTailnetTLSHTTP2MCPEventsSurvivesWriteTimeout proves that an idle MCP
+// /events SSE stream over HTTP/2 outlives mcpEventsWriteTimeout without Go's
+// HTTP/2 per-stream write timer resetting the stream with INTERNAL_ERROR, and
+// continues delivering subsequent updates on the same stream.
+func TestTailnetTLSHTTP2MCPEventsSurvivesWriteTimeout(t *testing.T) {
+	oldWriteTimeout := mcpEventsWriteTimeout
+	mcpEventsWriteTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { mcpEventsWriteTimeout = oldWriteTimeout })
+
+	certSrv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(certSrv.Close)
+	leafCert := certSrv.TLS.Certificates[0]
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hub := newEventHub()
+	cp := &MCPControlPlane{
+		EventsSnapshot: func(context.Context) (any, error) {
+			return map[string]string{"state": "ok"}, nil
+		},
+	}
+	// Mirror mcp_controlplane.go:250-261 and newMCPControlPlaneHandler's
+	// /events middleware chain (AccessLogMiddleware -> ResourceBudgetMiddleware ->
+	// newMCPEventsHandler).
+	mux := http.NewServeMux()
+	mux.Handle(MCPEventsPath, ResourceBudgetMiddleware(newMCPEventsHandler(cp, hub)))
+	handler := AccessLogMiddleware("tslink-mcp", nil, mux)
+
+	ln := newHelloTrackingTLSListener(raw, newTailnetTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return &leafCert, nil
+	}))
+	limited := newLimitedListener(ln, 4, "http", "tslink-mcp", nil).(*limitedListener)
+	srv := newHTTPServerFn(handler)
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(limited) }()
+	t.Cleanup(func() {
+		_ = srv.Close()
+		_ = limited.Close()
+		<-done
+	})
+
+	tr := &http.Transport{
+		TLSClientConfig:    certSrv.Client().Transport.(*http.Transport).TLSClientConfig.Clone(),
+		ForceAttemptHTTP2:  true,
+		DisableCompression: true,
+	}
+	defer tr.CloseIdleConnections()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Budget(t))
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+raw.Addr().String()+MCPEventsPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{Transport: tr}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 2 || negotiatedProto(resp.TLS) != "h2" {
+		resp.Body.Close()
+		t.Fatalf("MCP /events response: status=%d proto=%s alpn=%q, want 200 HTTP/2 h2", resp.StatusCode, resp.Proto, negotiatedProto(resp.TLS))
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	readEventName := func() string {
+		t.Helper()
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("reading MCP /events SSE frame over HTTP/2: %v", err)
+			}
+			if name, ok := strings.CutPrefix(strings.TrimSpace(line), "event: "); ok {
+				return name
+			}
+		}
+	}
+
+	if got := readEventName(); got != MCPEventSnapshot {
+		resp.Body.Close()
+		t.Fatalf("first event = %q, want %q", got, MCPEventSnapshot)
+	}
+	// Sit idle for 3x mcpEventsWriteTimeout (600ms > 200ms). Without clearing
+	// SetWriteDeadline after flush, Go's HTTP/2 stream timer fires at ~200ms
+	// and tears down the stream with RST_STREAM (INTERNAL_ERROR).
+	time.Sleep(600 * time.Millisecond)
+	hub.publish()
+	if got := readEventName(); got != MCPEventUpdate {
+		resp.Body.Close()
+		t.Fatalf("second event after idle > writeTimeout = %q, want %q", got, MCPEventUpdate)
+	}
+
+	cancel()
+	resp.Body.Close()
+	uploadRelease(t, limited, tr)
 }
 
 func negotiatedProto(cs *tls.ConnectionState) string {

@@ -63,13 +63,13 @@ const (
 	// what a connection costs over time, not about how many exist at an
 	// instant, which is why it is separate from and far below the listener's.
 	mcpEventsMaxStreams = 32
-
-	// mcpEventsWriteTimeout bounds one frame write. A phone that stops reading
-	// must not be able to wedge its own handler goroutine forever; the
-	// publisher is already insulated from it (see eventHub.publish), so this
-	// bound only decides how long a stuck stream keeps its own slot.
-	mcpEventsWriteTimeout = 10 * time.Second
 )
+
+// mcpEventsWriteTimeout bounds one frame write. A phone that stops reading
+// must not be able to wedge its own handler goroutine forever; the
+// publisher is already insulated from it (see eventHub.publish), so this
+// bound only decides how long a stuck stream keeps its own slot.
+var mcpEventsWriteTimeout = 10 * time.Second
 
 // mcpEventStateMaxAge bounds how long one built state may be reused.
 //
@@ -357,6 +357,7 @@ func newMCPEventsHandler(cp *MCPControlPlane, hub *eventHub) http.Handler {
 	// request goroutine that outlives the caller, so none of them may touch the
 	// package-level variable directly. Production assigns it once, at init.
 	nowFn := serverNowFn
+	writeTimeout := mcpEventsWriteTimeout
 	// One cache for the whole handler, not one per stream: sharing is the
 	// entire point.
 	cache := newEventStateCache(cp.EventsSnapshot, nowFn)
@@ -382,7 +383,7 @@ func newMCPEventsHandler(cp *MCPControlPlane, hub *eventHub) http.Handler {
 			mcpEventsError(w, http.StatusServiceUnavailable, "too many concurrent event streams")
 			return
 		}
-		serveMCPEventStream(w, r, cache, hub, keepalive, nowFn)
+		serveMCPEventStreamWithTimeout(w, r, cache, hub, keepalive, writeTimeout, nowFn)
 	})
 }
 
@@ -412,6 +413,18 @@ func serveMCPEventStream(
 	keepalive time.Duration,
 	nowFn func() time.Time,
 ) {
+	serveMCPEventStreamWithTimeout(w, r, cache, hub, keepalive, mcpEventsWriteTimeout, nowFn)
+}
+
+func serveMCPEventStreamWithTimeout(
+	w http.ResponseWriter,
+	r *http.Request,
+	cache *eventStateCache,
+	hub *eventHub,
+	keepalive time.Duration,
+	writeTimeout time.Duration,
+	nowFn func() time.Time,
+) {
 	changed, release := hub.subscribe()
 	defer release()
 
@@ -433,7 +446,7 @@ func serveMCPEventStream(
 	w.WriteHeader(http.StatusOK)
 
 	controller := http.NewResponseController(w)
-	stream := &mcpEventStream{w: w, controller: controller, nowFn: nowFn}
+	stream := &mcpEventStream{w: w, controller: controller, nowFn: nowFn, writeTimeout: writeTimeout}
 
 	ctx := r.Context()
 	var sequence uint64
@@ -516,10 +529,10 @@ func mcpEventFrame(
 
 // mcpEventStream writes frames under a deadline.
 type mcpEventStream struct {
-	w          http.ResponseWriter
-	controller *http.ResponseController
-	// nowFn is the clock seam, captured by the handler. See eventStateCache.
-	nowFn func() time.Time
+	w            http.ResponseWriter
+	controller   *http.ResponseController
+	nowFn        func() time.Time
+	writeTimeout time.Duration
 	// deadlineUnsupported records that this ResponseWriter chain cannot carry
 	// a write deadline, so the warning is logged once per stream rather than
 	// once per frame.
@@ -527,7 +540,8 @@ type mcpEventStream struct {
 }
 
 func (s *mcpEventStream) write(frame []byte) error {
-	deadline := s.nowFn().Add(mcpEventsWriteTimeout)
+	deadline := s.nowFn().Add(s.writeTimeout)
+	deadlineSet := false
 	if err := s.controller.SetWriteDeadline(deadline); err != nil {
 		if !errors.Is(err, http.ErrNotSupported) {
 			return err
@@ -536,6 +550,17 @@ func (s *mcpEventStream) write(frame []byte) error {
 			s.deadlineUnsupported = true
 			slog.Warn("mcp event stream has no write deadline support; a stalled client holds its stream slot until it disconnects")
 		}
+	} else {
+		deadlineSet = true
+	}
+	if deadlineSet {
+		// Disarm the per-frame deadline after flushing. On HTTP/2,
+		// SetWriteDeadline arms an active stream timer that resets an idle
+		// stream with INTERNAL_ERROR when it expires, even while the handler
+		// is merely waiting for the next update or keepalive.
+		defer func() {
+			_ = s.controller.SetWriteDeadline(time.Time{})
+		}()
 	}
 	if _, err := s.w.Write(frame); err != nil {
 		return err

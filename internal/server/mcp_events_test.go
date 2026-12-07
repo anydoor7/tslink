@@ -592,10 +592,12 @@ func TestAccessLogResponseWriterCarriesWriteDeadlineThrough(t *testing.T) {
 type deadlineRecordingResponseWriter struct {
 	http.ResponseWriter
 	writeDeadline time.Time
+	deadlines     []time.Time
 }
 
 func (w *deadlineRecordingResponseWriter) SetWriteDeadline(t time.Time) error {
 	w.writeDeadline = t
+	w.deadlines = append(w.deadlines, t)
 	return nil
 }
 
@@ -605,8 +607,9 @@ type opaqueResponseWriter struct {
 	http.ResponseWriter
 }
 
-// TestMCPEventStreamSetsAWriteDeadlinePerFrame proves the bound is applied on
-// the path that writes frames, not merely available.
+// TestMCPEventStreamSetsAWriteDeadlinePerFrame proves the bound is applied
+// before writing each frame and cleared after flushing so an idle HTTP/2 stream
+// does not hit its per-stream write timer between frames.
 func TestMCPEventStreamSetsAWriteDeadlinePerFrame(t *testing.T) {
 	base := &deadlineRecordingResponseWriter{ResponseWriter: httptest.NewRecorder()}
 	writer := &responseWriter{ResponseWriter: base}
@@ -633,12 +636,15 @@ func TestMCPEventStreamSetsAWriteDeadlinePerFrame(t *testing.T) {
 	cancel()
 	<-done
 
-	if base.writeDeadline.IsZero() {
-		t.Fatal("no write deadline was set while writing the snapshot frame")
+	if len(base.deadlines) < 2 {
+		t.Fatalf("recorded write deadlines = %v, want [frame-deadline, zero-clear]", base.deadlines)
 	}
 	want := streamNow.Add(mcpEventsWriteTimeout)
-	if !base.writeDeadline.Equal(want) {
-		t.Fatalf("write deadline = %s, want %s (the injected clock plus %s)", base.writeDeadline, want, mcpEventsWriteTimeout)
+	if !base.deadlines[0].Equal(want) {
+		t.Fatalf("pre-write deadline = %s, want %s (the injected clock plus %s)", base.deadlines[0], want, mcpEventsWriteTimeout)
+	}
+	if !base.deadlines[len(base.deadlines)-1].IsZero() || !base.writeDeadline.IsZero() {
+		t.Fatalf("post-flush deadline = %s (history %v), want zero so idle HTTP/2 streams are not reset", base.writeDeadline, base.deadlines)
 	}
 }
 
