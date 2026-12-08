@@ -67,3 +67,7 @@ internal/daemon/ PID/supervision
 | [third_party/INDEX.md](third_party/INDEX.md) | Pinned dependency repairs |
 
 Behavior/policy changes: update this file and affected `CONTRACT.md` in the **same commit**.
+
+## Prompt Phrasing
+
+- When writing or revising system prompts, rules, and instruction templates, state the desired behavior and default path directly using positive action phrasing, and keep negative restrictions minimal.
