@@ -47,7 +47,8 @@ type Health struct {
 	LastDropAt *time.Time `json:"last_drop_at,omitempty"`
 	Size       int64      `json:"size_bytes"`
 	Error      string     `json:"error,omitempty"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	// UpdatedAt records the latest published snapshot time, not an idle heartbeat.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Store owns one bounded queue and one worker. File operations and fsync never

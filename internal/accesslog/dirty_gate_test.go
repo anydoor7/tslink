@@ -1,8 +1,11 @@
 package accesslog
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -79,7 +82,9 @@ func TestDirtyStoreZeroIdleFsyncBoundedBatchAndCloseDrain(t *testing.T) {
 			healthNotify: make(chan struct{}, 1),
 			beforeAppend: func() { gateOnce.Do(func() { close(entered); <-release }) },
 			healthWriteFn: func(path string, data []byte) error {
-				healthWrites.Add(1)
+				if healthWrites.Add(1) == 1 {
+					return errors.New("injected startup health fail")
+				}
 				return atomicfile.WriteFile(path, data)
 			},
 			segmentSyncFn: func(f *os.File) error {
@@ -107,13 +112,15 @@ func TestDirtyStoreZeroIdleFsyncBoundedBatchAndCloseDrain(t *testing.T) {
 
 		// 1. Startup publishes once, then 10s idle produces 0 additional writes/fsyncs.
 		synctest.Wait()
-		if got := healthWrites.Load(); got != 1 {
-			t.Fatalf("startup health writes = %d, want 1", got)
+		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
+		if got := healthWrites.Load(); got != 2 {
+			t.Fatalf("startup health writes = %d, want 2", got)
 		}
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
-		if got := healthWrites.Load(); got != 1 {
-			t.Fatalf("health writes after 10s idle = %d, want 1 (0 idle fsyncs)", got)
+		if got := healthWrites.Load(); got != 2 {
+			t.Fatalf("health writes after 10s idle = %d, want 2 (0 idle fsyncs)", got)
 		}
 		if got := segmentSyncs.Load(); got != 0 {
 			t.Fatalf("segment syncs while idle = %d, want 0", got)
@@ -139,8 +146,8 @@ func TestDirtyStoreZeroIdleFsyncBoundedBatchAndCloseDrain(t *testing.T) {
 			t.Fatalf("segment syncs for 33 burst events = %d, want batched <=4", got)
 		}
 		writesAfterBurst := healthWrites.Load()
-		if writesAfterBurst < 2 || writesAfterBurst > 4 {
-			t.Fatalf("health writes after burst = %d, want coalesced in [2,4]", writesAfterBurst)
+		if writesAfterBurst < 3 || writesAfterBurst > 5 {
+			t.Fatalf("health writes after burst = %d, want coalesced in [3,5]", writesAfterBurst)
 		}
 
 		// 3. Return to idle for 10s: zero additional health writes or segment syncs.
@@ -197,5 +204,27 @@ func TestDirtyStoreConcurrentWritesAndCloseRace(t *testing.T) {
 	h := ReadHealth(dir)
 	if uint64(r.Summary.Count)+h.Drops != workers*perWorker {
 		t.Fatalf("lost events under concurrent writes: persisted=%d drops=%d total=%d", r.Summary.Count, h.Drops, workers*perWorker)
+	}
+}
+
+func TestDirtyStoreBatchEdges(t *testing.T) {
+	dir, now := t.TempDir(), func() time.Time { return testTime.Add(24 * time.Hour) }
+	var sc atomic.Int64
+	s := newTestStore(t, dir, Options{RetentionDays: 2, MaxBytes: 65536, PathMode: "full"}, now)
+	closeStore(t, s)
+	s.segmentSyncFn = func(f *os.File) error {
+		if sc.Add(1) == 5 {
+			return errors.New("fail")
+		}
+		return f.Sync()
+	}
+	d1, d2, old := event("d1", "alice", "/"+strings.Repeat("a/", 600)), event("d2", "alice", "/"+strings.Repeat("a/", 600)), event("old", "alice", "/x")
+	d1.Time, d2.Time, old.Time = testTime, now(), testTime.Add(-72*time.Hour)
+	batch := append(append([]Event{d1}, slices.Repeat([]Event{d2}, 60)...), old)
+	if w, err := s.appendBatch(batch); err == nil || w == 0 || w >= 61 {
+		t.Fatalf("partial batch: w=%d err=%v", w, err)
+	}
+	if files, err := segments(s.dir); err != nil || len(files) < 2 {
+		t.Fatalf("multi-segment: got %d err=%v", len(files), err)
 	}
 }

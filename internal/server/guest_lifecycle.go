@@ -156,6 +156,13 @@ func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 
 	flush := time.NewTicker(30 * time.Second)
 	defer flush.Stop()
+	var flushRetry *time.Timer
+	var flushRetryC <-chan time.Time
+	defer func() {
+		if flushRetry != nil {
+			flushRetry.Stop()
+		}
+	}()
 	flushPending := false
 	for {
 		select {
@@ -169,6 +176,8 @@ func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 			continue
 		case <-flush.C:
 			flushPending = true
+		case <-flushRetryC:
+			flushRetry, flushRetryC = nil, nil
 		case event, ok := <-events:
 			if !ok {
 				events = nil
@@ -187,6 +196,9 @@ func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 		if flushPending {
 			if err := registry.FlushGuestCounters(g.path); err == nil {
 				flushPending = false
+			} else if flushRetry == nil {
+				flushRetry = time.NewTimer(250 * time.Millisecond)
+				flushRetryC = flushRetry.C
 			}
 		}
 		g.mu.Lock()

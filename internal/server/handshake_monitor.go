@@ -354,7 +354,7 @@ func captureRemoteAddr(c net.Conn) net.Addr {
 }
 
 func (c *helloConn) RemoteAddr() net.Addr {
-	if !isNilNetAddr(c.remoteAddr) {
+	if c.remoteAddr != nil {
 		return c.remoteAddr
 	}
 	return captureRemoteAddr(c.Conn)
