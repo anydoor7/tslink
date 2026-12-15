@@ -323,14 +323,41 @@ func (m *handshakeMonitor) emit(w *handshakeWindow, lookup bool) {
 	}
 }
 
+// unknownRemoteAddr is a non-nil net.Addr returned by helloConn.RemoteAddr
+// when the underlying transport (such as gVisor's gonet.TCPConn) has already
+// lost its peer endpoint before Accept could snapshot it. Keeping RemoteAddr
+// non-nil prevents net/http's HTTP/2 serverConn (c.RemoteAddr().String()) from
+// panicking while preserving "" for WhoIs and access logs.
+type unknownRemoteAddr struct{}
+
+func (unknownRemoteAddr) Network() string { return "" }
+func (unknownRemoteAddr) String() string  { return "" }
+
 // helloConn wraps the raw transport under a tracked TLS connection. The
 // GetConfigForClient hook reaches it through ClientHelloInfo.Conn and sets seen
 // when a ClientHello has been parsed; the connection reads it back through
-// tls.Conn.NetConn. The flag lives and dies with the connection, so there is no
-// registry to leak when a connection is dropped before its handshake.
+// tls.Conn.NetConn. remoteAddr is captured once at Accept so subsequent reads
+// stay race-free and non-nil even after gonet tears down the endpoint.
 type helloConn struct {
 	net.Conn
-	seen atomic.Bool
+	seen       atomic.Bool
+	remoteAddr net.Addr
+}
+
+func captureRemoteAddr(c net.Conn) net.Addr {
+	if c != nil {
+		if addr := c.RemoteAddr(); !isNilNetAddr(addr) {
+			return addr
+		}
+	}
+	return unknownRemoteAddr{}
+}
+
+func (c *helloConn) RemoteAddr() net.Addr {
+	if !isNilNetAddr(c.remoteAddr) {
+		return c.remoteAddr
+	}
+	return captureRemoteAddr(c.Conn)
 }
 
 // helloTrackingListener is tls.NewListener with a transport wrapper and a
@@ -377,7 +404,7 @@ func (l *helloTrackingListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return tls.Server(&helloConn{Conn: c}, l.cfg), nil
+	return tls.Server(&helloConn{Conn: c, remoteAddr: captureRemoteAddr(c)}, l.cfg), nil
 }
 
 // takeHelloState reports whether a ClientHello arrived on the connection under

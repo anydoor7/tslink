@@ -20,7 +20,12 @@ import (
 	"github.com/anydoor7/tslink/internal/filelock"
 )
 
-const maxRecordBytes = 32768
+const (
+	maxRecordBytes         = 32768
+	healthCoalesceInterval = 250 * time.Millisecond
+	maintenanceInterval    = 1 * time.Second
+	maxAppendBatch         = 64
+)
 
 var segmentName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-\d{6}\.jsonl$`)
 
@@ -68,8 +73,12 @@ type Store struct {
 	mu           sync.RWMutex
 	health       Health
 	lock         *os.File
-	// beforeAppend is injected before worker startup in tests to stall disk I/O.
-	beforeAppend func()
+	dirtySeq     atomic.Uint64
+	healthNotify chan struct{}
+	// Test hooks injected before worker startup; nil in production.
+	beforeAppend  func()
+	healthWriteFn func(path string, data []byte) error
+	segmentSyncFn func(f *os.File) error
 }
 
 func New(configDir string, opts Options, now func() time.Time) (*Store, error) {
@@ -83,7 +92,7 @@ func newStore(configDir string, opts Options, now func() time.Time, before func(
 		now = time.Now
 	}
 	opts = opts.Defaults()
-	s := &Store{dir: filepath.Join(configDir, "access-log"), opts: opts, now: now, queue: make(chan queuedEvent, opts.QueueSize), stop: make(chan struct{}), done: make(chan struct{}), beforeAppend: before, health: Health{Enabled: opts.IsEnabled()}}
+	s := &Store{dir: filepath.Join(configDir, "access-log"), opts: opts, now: now, queue: make(chan queuedEvent, opts.QueueSize), stop: make(chan struct{}), done: make(chan struct{}), healthNotify: make(chan struct{}, 1), beforeAppend: before, health: Health{Enabled: opts.IsEnabled()}}
 	if err := atomicfile.EnsurePrivateDir(s.dir); err != nil {
 		return nil, err
 	}
@@ -162,12 +171,26 @@ func (s *Store) carryDrops(n uint64, at *time.Time) {
 	if at != nil && at.UnixNano() > s.lastDrop.Load() {
 		s.lastDrop.Store(at.UnixNano())
 	}
+	s.markHealthDirty()
+}
+
+// markHealthDirty records that persisted health state changed and wakes the
+// health publisher without blocking callers.
+func (s *Store) markHealthDirty() {
+	s.dirtySeq.Add(1)
+	if s.healthNotify != nil {
+		select {
+		case s.healthNotify <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // drop counts one lost event. The clock is read only on this failure path.
 func (s *Store) drop() {
 	s.drops.Add(1)
 	s.lastDrop.Store(s.now().UnixNano())
+	s.markHealthDirty()
 }
 
 // Close begins a drain without waiting for disk. Wait is available to a bounded
@@ -179,26 +202,36 @@ func (s *Store) Close() {
 }
 func (s *Store) Done() <-chan struct{} { return s.done }
 func (s *Store) setError(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	next := ""
 	if err != nil {
-		s.health.Error = "access_log_io_failed"
-	} else {
-		s.health.Error = ""
+		next = "access_log_io_failed"
+	}
+	s.mu.Lock()
+	changed := s.health.Error != next
+	s.health.Error = next
+	s.mu.Unlock()
+	if changed {
+		s.markHealthDirty()
 	}
 }
-func (s *Store) publish() {
+func (s *Store) publish() bool {
 	s.mu.Lock()
 	s.health.UpdatedAt = s.now().UTC()
 	s.mu.Unlock()
 	h := s.Health()
 	data, err := json.Marshal(h)
 	if err == nil {
-		err = atomicfile.WriteFile(filepath.Join(s.dir, "health.json"), append(data, '\n'))
+		writeFn := s.healthWriteFn
+		if writeFn == nil {
+			writeFn = atomicfile.WriteFile
+		}
+		err = writeFn(filepath.Join(s.dir, "health.json"), append(data, '\n'))
 	}
 	if err != nil {
 		s.setError(err)
+		return false
 	}
+	return true
 }
 func (s *Store) run() {
 	defer close(s.done)
@@ -212,30 +245,81 @@ func (s *Store) run() {
 		healthy = err == nil
 		s.setError(err)
 	}
-	// Publish drop counters independently of a stalled append/enrichment worker.
+	// Publish drop counters and health snapshots independently of a stalled
+	// append/enrichment worker, gated by dirtySeq so idle stores perform zero
+	// health.json writes and zero fsyncs.
 	stopHealth, healthDone := make(chan struct{}), make(chan struct{})
+	var publishedSeq atomic.Uint64
+	var lastPublishFailed atomic.Bool
+	publishIfNeeded := func(force bool) bool {
+		// Snapshot dirtySeq before reading health so any concurrent mutation
+		// whose markHealthDirty runs after this load stays dirty for a follow-up.
+		seq := s.dirtySeq.Load()
+		if !force && seq == publishedSeq.Load() && !lastPublishFailed.Load() {
+			return true
+		}
+		ok := s.publish()
+		if ok {
+			publishedSeq.Store(seq)
+			lastPublishFailed.Store(false)
+		} else {
+			lastPublishFailed.Store(true)
+		}
+		return ok
+	}
 	go func() {
 		defer close(healthDone)
-		s.publish()
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
+		ok := publishIfNeeded(true)
+		var timer *time.Timer
+		var timerC <-chan time.Time
+		armTimer := func() {
+			if timer == nil {
+				timer = time.NewTimer(healthCoalesceInterval)
+				timerC = timer.C
+			}
+		}
+		stopTimer := func() {
+			if timer != nil {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer = nil
+				timerC = nil
+			}
+		}
+		defer stopTimer()
+		if !ok || s.dirtySeq.Load() != publishedSeq.Load() {
+			armTimer()
+		}
 		for {
 			select {
-			case <-ticker.C:
-				s.publish()
+			case <-s.healthNotify:
+				if s.dirtySeq.Load() != publishedSeq.Load() || lastPublishFailed.Load() {
+					armTimer()
+				}
+			case <-timerC:
+				timer = nil
+				timerC = nil
+				ok := publishIfNeeded(false)
+				if !ok || s.dirtySeq.Load() != publishedSeq.Load() {
+					armTimer()
+				}
 			case <-stopHealth:
 				return
 			}
 		}
 	}()
-	defer func() { close(stopHealth); <-healthDone; s.publish() }()
-	ticker := time.NewTicker(250 * time.Millisecond)
+	defer func() { close(stopHealth); <-healthDone; publishIfNeeded(true) }()
+	ticker := time.NewTicker(maintenanceInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case e := <-s.queue:
 			if healthy {
-				healthy = s.write(e)
+				healthy = s.writeBatch(s.drainBatch(e))
 			} else {
 				s.drop()
 			}
@@ -259,7 +343,7 @@ func (s *Store) run() {
 				select {
 				case e := <-s.queue:
 					if healthy {
-						healthy = s.write(e)
+						healthy = s.writeBatch(s.drainBatch(e))
 					} else {
 						s.drop()
 					}
@@ -270,17 +354,34 @@ func (s *Store) run() {
 		}
 	}
 }
-func (s *Store) write(q queuedEvent) bool {
-	e := q.event
-	if q.resolve != nil {
-		e.Identity = q.resolve()
-		e = sanitize(e)
+func (s *Store) drainBatch(first queuedEvent) []queuedEvent {
+	batch := make([]queuedEvent, 1, maxAppendBatch)
+	batch[0] = first
+	for len(batch) < maxAppendBatch {
+		select {
+		case next := <-s.queue:
+			batch = append(batch, next)
+		default:
+			return batch
+		}
+	}
+	return batch
+}
+func (s *Store) writeBatch(batch []queuedEvent) bool {
+	events := make([]Event, 0, len(batch))
+	for _, q := range batch {
+		e := q.event
+		if q.resolve != nil {
+			e.Identity = q.resolve()
+			e = sanitize(e)
+		}
+		events = append(events, e)
 	}
 	if s.beforeAppend != nil {
 		s.beforeAppend()
 	}
-	err := s.append(e)
-	if err != nil {
+	written, err := s.appendBatch(events)
+	for i := written; i < len(events); i++ {
 		s.drop()
 	}
 	s.setError(err)
@@ -322,27 +423,38 @@ func segments(dir string) ([]segment, error) {
 	return out, nil
 }
 func (s *Store) evict(incoming int64) error {
+	_, _, err := s.evictWithFiles(incoming)
+	return err
+}
+func (s *Store) evictWithFiles(incoming int64) ([]segment, int64, error) {
 	files, err := segments(s.dir)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	var size int64
 	for _, f := range files {
 		size += f.size
 	}
 	cutoff := s.now().UTC().AddDate(0, 0, 1-s.opts.RetentionDays).Format("2006-01-02")
+	kept := make([]segment, 0, len(files))
 	for _, f := range files {
 		if f.name[:10] < cutoff || size+incoming > s.opts.MaxBytes {
 			if err := os.Remove(filepath.Join(s.dir, f.name)); err != nil {
-				return err
+				return nil, 0, err
 			}
 			size -= f.size
+		} else {
+			kept = append(kept, f)
 		}
 	}
 	s.mu.Lock()
+	changed := s.health.Size != size
 	s.health.Size = size
 	s.mu.Unlock()
-	return nil
+	if changed {
+		s.markHealthDirty()
+	}
+	return kept, size, nil
 }
 func (s *Store) recover() error {
 	files, err := segments(s.dir)
@@ -392,45 +504,117 @@ func (s *Store) recover() error {
 	}
 	return nil
 }
-func (s *Store) append(e Event) error {
+
+type preparedRecord struct {
+	day  string
+	data []byte
+}
+
+func (s *Store) prepareRecord(e Event) (preparedRecord, error) {
 	id, err := s.ids.next(s.now())
 	if err != nil {
-		return err
+		return preparedRecord{}, err
 	}
 	e.EventID = id
 	data, err := json.Marshal(e)
 	if err != nil {
-		return err
+		return preparedRecord{}, err
 	}
 	data = append(data, '\n')
 	if len(data) > maxRecordBytes {
-		return fmt.Errorf("access event too large")
+		return preparedRecord{}, fmt.Errorf("access event too large")
 	}
 	// Never create a historical segment after retention has already elapsed.
 	cutoff := s.now().UTC().AddDate(0, 0, 1-s.opts.RetentionDays).Format("2006-01-02")
 	day := e.Time.UTC().Format("2006-01-02")
 	if day < cutoff {
-		return fmt.Errorf("access event older than retention")
+		return preparedRecord{}, fmt.Errorf("access event older than retention")
 	}
-	if err := s.evict(int64(len(data))); err != nil {
-		return err
+	return preparedRecord{day: day, data: data}, nil
+}
+
+func (s *Store) syncSegment(f *os.File) error {
+	if s.segmentSyncFn != nil {
+		return s.segmentSyncFn(f)
 	}
-	files, err := segments(s.dir)
-	if err != nil {
-		return err
+	return f.Sync()
+}
+
+func (s *Store) append(e Event) error {
+	_, err := s.appendBatch([]Event{e})
+	return err
+}
+
+func (s *Store) appendBatch(events []Event) (int, error) {
+	if len(events) == 0 {
+		return 0, nil
 	}
-	name := day + "-000000.jsonl"
+	prepared := make([]preparedRecord, 0, len(events))
+	var prepErr error
+	for _, e := range events {
+		rec, err := s.prepareRecord(e)
+		if err != nil {
+			prepErr = err
+			break
+		}
+		prepared = append(prepared, rec)
+	}
+	written := 0
 	segmentCap := min(int64(1<<20), s.opts.MaxBytes/4)
-	for _, f := range files {
-		if f.name[:10] == day {
-			name = f.name
-			if f.size+int64(len(data)) > segmentCap {
-				var seq int
-				fmt.Sscanf(f.name[11:], "%d.jsonl", &seq)
-				name = fmt.Sprintf("%s-%06d.jsonl", day, seq+1)
+	for written < len(prepared) {
+		first := prepared[written]
+		files, totalSize, err := s.evictWithFiles(int64(len(first.data)))
+		if err != nil {
+			return written, err
+		}
+		name := first.day + "-000000.jsonl"
+		var segSize int64
+		for _, f := range files {
+			if f.name[:10] == first.day {
+				name = f.name
+				segSize = f.size
+				if f.size+int64(len(first.data)) > segmentCap {
+					var seq int
+					fmt.Sscanf(f.name[11:], "%d.jsonl", &seq)
+					name = fmt.Sprintf("%s-%06d.jsonl", first.day, seq+1)
+					segSize = 0
+				}
 			}
 		}
+		// Coalesce consecutive records targeting the same segment without
+		// exceeding segmentCap or MaxBytes so a burst shares one write+fsync.
+		count := 1
+		chunkBytes := int64(len(first.data))
+		for written+count < len(prepared) {
+			next := prepared[written+count]
+			nextLen := int64(len(next.data))
+			if next.day != first.day || segSize+chunkBytes+nextLen > segmentCap || totalSize+chunkBytes+nextLen > s.opts.MaxBytes {
+				break
+			}
+			chunkBytes += nextLen
+			count++
+		}
+		var payload []byte
+		if count == 1 {
+			payload = first.data
+		} else {
+			payload = make([]byte, 0, chunkBytes)
+			for i := 0; i < count; i++ {
+				payload = append(payload, prepared[written+i].data...)
+			}
+		}
+		if err := s.writeSegmentChunk(name, payload); err != nil {
+			return written, err
+		}
+		written += count
 	}
+	if prepErr != nil {
+		return written, prepErr
+	}
+	return written, nil
+}
+
+func (s *Store) writeSegmentChunk(name string, data []byte) error {
 	path := filepath.Join(s.dir, name)
 	if err := atomicfile.ConvergePrivateFile(path); err != nil {
 		return err
@@ -449,11 +633,11 @@ func (s *Store) append(e Event) error {
 		err = io.ErrShortWrite
 	}
 	if err == nil {
-		err = f.Sync()
+		err = s.syncSegment(f)
 	}
 	if err != nil {
 		_ = f.Truncate(info.Size())
-		_ = f.Sync()
+		_ = s.syncSegment(f)
 	}
 	closeErr := f.Close()
 	if err != nil {
@@ -472,6 +656,7 @@ func (s *Store) append(e Event) error {
 	s.health.LastWrite = &t
 	s.health.Size += int64(n)
 	s.mu.Unlock()
+	s.markHealthDirty()
 	return nil
 }
 

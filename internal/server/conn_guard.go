@@ -39,6 +39,16 @@ func recoverConnPanic(kind, service string, drop func()) {
 	drop()
 }
 
+// isNilNetAddr reports whether addr is nil or a typed nil pointer inside the
+// net.Addr interface.
+func isNilNetAddr(addr net.Addr) bool {
+	if addr == nil {
+		return true
+	}
+	v := reflect.ValueOf(addr)
+	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
 // remoteAddrString returns the peer address of c, or "" when it is unknown.
 // Call it instead of c.RemoteAddr().String(): on tsnet the accepted
 // connection is a gVisor gonet.TCPConn, whose RemoteAddr returns a nil
@@ -50,12 +60,7 @@ func remoteAddrString(c net.Conn) string {
 		return ""
 	}
 	addr := c.RemoteAddr()
-	if addr == nil {
-		return ""
-	}
-	// A typed nil pointer inside the interface is just as unusable, and not
-	// every net.Addr's String tolerates a nil receiver.
-	if v := reflect.ValueOf(addr); v.Kind() == reflect.Pointer && v.IsNil() {
+	if isNilNetAddr(addr) {
 		return ""
 	}
 	return addr.String()

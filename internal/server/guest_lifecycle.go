@@ -107,6 +107,21 @@ func (g *guestGate) observeFlights(grants []registry.GuestGrant, flights []*gues
 	}
 }
 
+func (g *guestGate) flightsWakeChanLocked() chan struct{} {
+	if g.flightsWake == nil {
+		g.flightsWake = make(chan struct{}, 1)
+	}
+	return g.flightsWake
+}
+
+func (g *guestGate) notifyFlightsLocked() {
+	ch := g.flightsWakeChanLocked()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
 func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 	defer close(g.done)
 	var events <-chan fsnotify.Event
@@ -116,10 +131,29 @@ func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 		events = watcher.Events
 		errors = watcher.Errors
 	}
-	// The short timer observes injected-clock changes and acts as a fallback if
-	// filesystem notifications are lost. Each flight also has its own deadline.
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
+	// Run the short fallback ticker only while at least one guest flight is
+	// active (observing injected-clock expiry and missed fsnotify events).
+	// Idle gates with zero active flights hold no 50ms ticker.
+	var tick *time.Ticker
+	var tickC <-chan time.Time
+	syncTicker := func(active bool) {
+		if active && tick == nil {
+			tick = time.NewTicker(50 * time.Millisecond)
+			tickC = tick.C
+		} else if !active && tick != nil {
+			tick.Stop()
+			tick = nil
+			tickC = nil
+		}
+	}
+	defer func() { syncTicker(false) }()
+
+	g.mu.Lock()
+	wake := g.flightsWakeChanLocked()
+	hasFlights := len(g.flights) > 0
+	g.mu.Unlock()
+	syncTicker(hasFlights)
+
 	flush := time.NewTicker(30 * time.Second)
 	defer flush.Stop()
 	flushPending := false
@@ -127,6 +161,12 @@ func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 		select {
 		case <-g.stop:
 			return
+		case <-wake:
+			g.mu.Lock()
+			active := len(g.flights) > 0
+			g.mu.Unlock()
+			syncTicker(active)
+			continue
 		case <-flush.C:
 			flushPending = true
 		case event, ok := <-events:
@@ -141,7 +181,8 @@ func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 			if !ok {
 				errors = nil
 			}
-		case <-tick.C:
+		case <-tickC:
+			g.pollTicks.Add(1)
 		}
 		if flushPending {
 			if err := registry.FlushGuestCounters(g.path); err == nil {
@@ -154,6 +195,7 @@ func (g *guestGate) monitor(watcher *fsnotify.Watcher) {
 			flights = append(flights, f)
 		}
 		g.mu.Unlock()
+		syncTicker(len(flights) > 0)
 		if len(flights) == 0 {
 			continue
 		}
@@ -211,6 +253,9 @@ func (g *guestGate) release(flight *guestFlight) {
 	}
 	g.mu.Lock()
 	delete(g.flights, flight)
+	if len(g.flights) == 0 {
+		g.notifyFlightsLocked()
+	}
 	g.mu.Unlock()
 	flight.cancel(nil)
 }
@@ -226,6 +271,9 @@ func (g *guestGate) serveApp(w http.ResponseWriter, r *http.Request, view regist
 		return
 	}
 	g.flights[flight] = struct{}{}
+	if len(g.flights) == 1 {
+		g.notifyFlightsLocked()
+	}
 	g.mu.Unlock()
 	returned := false
 	defer func() {

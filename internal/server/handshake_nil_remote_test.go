@@ -1,14 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -308,5 +312,172 @@ func TestTCPAccessRecordSurvivesConnectionWithoutRemoteAddr(t *testing.T) {
 	}
 	if remote := capture.events[0].Identity.Remote; remote != "" {
 		t.Fatalf("unknown peer recorded as %q, want empty", remote)
+	}
+}
+
+// nilRemoteAfterAcceptListener models a gVisor gonet.TCPConn whose RemoteAddr
+// was valid at Accept (or already nil) and returns nil by the time net/http's
+// HTTP/2 serverConn reads c.RemoteAddr().String().
+type nilRemoteAfterAcceptListener struct {
+	net.Listener
+	dropBeforeAccept bool
+	dropAfterAccept  func(*gonetLikeConn)
+}
+
+func (l nilRemoteAfterAcceptListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	gc := &gonetLikeConn{Conn: c}
+	if l.dropBeforeAccept {
+		gc.gone.Store(true)
+	}
+	if l.dropAfterAccept != nil {
+		l.dropAfterAccept(gc)
+	}
+	return gc, nil
+}
+
+// TestHTTP2SurvivesGonetNilRemoteAddr reproduces the production panic in
+// net/http/internal/http2.(*Server).serveConn (c.RemoteAddr().String() on nil)
+// when gonet.TCPConn returns nil from RemoteAddr after TLS ALPN "h2" handshake
+// or already at Accept.
+func TestHTTP2SurvivesGonetNilRemoteAddr(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		dropBeforeAccept bool
+		wantRemoteNonNil bool
+	}{
+		{name: "nil_after_accept_before_h2", dropBeforeAccept: false, wantRemoteNonNil: true},
+		{name: "nil_already_at_accept", dropBeforeAccept: true, wantRemoteNonNil: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			certSrv := httptest.NewTLSServer(http.NotFoundHandler())
+			t.Cleanup(certSrv.Close)
+			leafCert := certSrv.TLS.Certificates[0]
+			raw, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var errBuf bytes.Buffer
+			var errMu sync.Mutex
+			errLog := log.New(&lockedWriter{mu: &errMu, buf: &errBuf}, "", 0)
+
+			var seenRemote atomic.Value
+			var acceptedConn atomic.Pointer[gonetLikeConn]
+			baseCfg := newTailnetTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+				if !tc.dropBeforeAccept {
+					if gc := acceptedConn.Load(); gc != nil {
+						// Simulate gonet endpoint losing RemoteAddr during handshake,
+						// before net/http enters http2.(*Server).serveConn.
+						gc.gone.Store(true)
+					}
+				}
+				return &leafCert, nil
+			})
+			ln := newHelloTrackingTLSListener(nilRemoteAfterAcceptListener{
+				Listener:         raw,
+				dropBeforeAccept: tc.dropBeforeAccept,
+				dropAfterAccept:  func(gc *gonetLikeConn) { acceptedConn.Store(gc) },
+			}, baseCfg)
+
+			srv := newHTTPServerFn(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seenRemote.Store(r.RemoteAddr)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			srv.ErrorLog = errLog
+			done := make(chan struct{})
+			go func() { defer close(done); _ = srv.Serve(ln) }()
+			t.Cleanup(func() { _ = srv.Close(); _ = ln.Close(); <-done })
+
+			tr := &http.Transport{
+				TLSClientConfig:   certSrv.Client().Transport.(*http.Transport).TLSClientConfig.Clone(),
+				ForceAttemptHTTP2: true,
+			}
+			t.Cleanup(tr.CloseIdleConnections)
+
+			resp, err := (&http.Client{Transport: tr, Timeout: 10 * time.Second}).Get("https://" + raw.Addr().String() + "/ping")
+			if err != nil {
+				t.Fatalf("HTTP/2 request failed (likely nil RemoteAddr panic): %v; server error log:\n%s", err, errBuf.String())
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent || resp.ProtoMajor != 2 {
+				t.Fatalf("status=%d proto=%s, want 204 HTTP/2", resp.StatusCode, resp.Proto)
+			}
+			errMu.Lock()
+			logged := errBuf.String()
+			errMu.Unlock()
+			if strings.Contains(logged, "panic") {
+				t.Fatalf("server logged panic:\n%s", logged)
+			}
+			gotRemote, _ := seenRemote.Load().(string)
+			if tc.wantRemoteNonNil && gotRemote == "" {
+				t.Fatalf("handler saw empty r.RemoteAddr, want cached peer address")
+			}
+			if !tc.wantRemoteNonNil && gotRemote != "" {
+				t.Fatalf("handler saw r.RemoteAddr=%q for already-nil accept, want empty", gotRemote)
+			}
+		})
+	}
+}
+
+type lockedWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func TestHelloConnRemoteAddrConcurrentRaceSafe(t *testing.T) {
+	live, peer := net.Pipe()
+	defer peer.Close()
+	want := &net.TCPAddr{IP: net.IPv4(100, 64, 0, 42), Port: 51234}
+	gc := &gonetLikeConn{Conn: fixedAddrConn{Conn: live, addr: want}}
+	hc := &helloConn{Conn: gc, remoteAddr: captureRemoteAddr(gc)}
+
+	// Simulate gonet endpoint dying concurrently with many RemoteAddr() readers.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		gc.gone.Store(true)
+		_ = gc.Close()
+	}()
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 200 {
+				addr := hc.RemoteAddr()
+				if addr == nil {
+					t.Error("helloConn.RemoteAddr returned nil")
+					return
+				}
+				if got := addr.String(); got != want.String() {
+					t.Errorf("helloConn.RemoteAddr().String() = %q, want %q", got, want.String())
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Typed-nil and already-nil inner connections must still return a non-nil
+	// empty net.Addr rather than nil.
+	for name, inner := range map[string]net.Conn{
+		"nil_conn":      nil,
+		"nil_addr":      gc,
+		"typed_nil_tcp": fixedAddrConn{Conn: live, addr: (*net.TCPAddr)(nil)},
+	} {
+		h := &helloConn{Conn: inner, remoteAddr: captureRemoteAddr(inner)}
+		if addr := h.RemoteAddr(); addr == nil || addr.String() != "" {
+			t.Errorf("%s: RemoteAddr = %#v, want non-nil empty addr", name, addr)
+		}
 	}
 }

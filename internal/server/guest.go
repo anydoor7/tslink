@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anydoor7/tslink/internal/accesslog"
@@ -44,6 +45,8 @@ type guestGate struct {
 	sessions, challenges map[[32]byte]guestSession
 	sources              map[string]guestSource
 	flights              map[*guestFlight]struct{}
+	flightsWake          chan struct{}
+	pollTicks            atomic.Int64
 	stop, done           chan struct{}
 	unsubscribe          func()
 	closeOnce            sync.Once
@@ -52,7 +55,7 @@ type guestGate struct {
 
 // Constructed synchronously by startNodeLocked; no goroutine reads clock seams.
 func newGuestGate(path string, svc registry.Service, now func() time.Time, writer accesslog.Writer, private, app http.Handler) http.Handler {
-	g := &guestGate{path: path, svc: svc, now: now, writer: writer, private: private, app: app, sessions: map[[32]byte]guestSession{}, challenges: map[[32]byte]guestSession{}, sources: map[string]guestSource{}, flights: map[*guestFlight]struct{}{}, stop: make(chan struct{}), done: make(chan struct{})}
+	g := &guestGate{path: path, svc: svc, now: now, writer: writer, private: private, app: app, sessions: map[[32]byte]guestSession{}, challenges: map[[32]byte]guestSession{}, sources: map[string]guestSource{}, flights: map[*guestFlight]struct{}{}, flightsWake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
 	g.unsubscribe = registry.WatchGuestCommits(path, g.observe)
 	watcher, err := fsnotify.NewWatcher()
 	if err == nil {
